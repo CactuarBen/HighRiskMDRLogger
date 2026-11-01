@@ -5,10 +5,13 @@ from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import Base, engine, get_db
-from .retention import expiry_from_now
+from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .signing import sign
+
+# force minimum retention of 6 months as per EU AI ACT Article 06
+retention_days()
 
 Base.metadata.create_all(bind=engine)
 

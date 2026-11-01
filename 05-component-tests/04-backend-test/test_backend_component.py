@@ -146,10 +146,10 @@ def test_an_event_is_kept_for_180_days_by_default(client: TestClient) -> None:
 def test_the_retention_period_can_be_changed_with_an_environment_variable(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("RETENTION_DAYS", "30")
+    monkeypatch.setenv("RETENTION_DAYS", "365")  # longer than the minimum, as national law can ask for
     client.post("/events", json=make_event())
 
-    expected = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=30)
+    expected = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=365)
     assert seconds_between(stored_expiry(client), expected) < 60
 
 
