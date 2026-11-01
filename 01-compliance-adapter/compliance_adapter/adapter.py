@@ -13,9 +13,9 @@ logger = logging.getLogger(__name__)
 # bridge between the AI application and the compliance SDK
 class ComplianceAdapter:
 
-    # creates a ComplianceLogger for the queue file and remembers model metadata
-    def __init__(self, queue_file: str, model_name: str, model_version: str) -> None:
-        self.logger = ComplianceLogger(queue_file)
+    # creates a ComplianceLogger for the queue folder and remembers model metadata
+    def __init__(self, queue_dir: str, model_name: str, model_version: str) -> None:
+        self.logger = ComplianceLogger(queue_dir)
         self.model_name = model_name
         self.model_version = model_version
         self.start_time: float | None = None

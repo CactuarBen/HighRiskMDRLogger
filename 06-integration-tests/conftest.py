@@ -89,8 +89,8 @@ def live_backend(session_factory: "sessionmaker[Session]", monkeypatch: pytest.M
 def make_forwarder(tmp_path: Path) -> Iterator[Callable[[Path, str], Forwarder]]:
     created: list[Forwarder] = []
 
-    def make(queue_file: Path, backend_url: str) -> Forwarder:
-        forwarder = Forwarder(str(queue_file), backend_url, str(tmp_path / "forwarder_state"))
+    def make(queue_dir: Path, backend_url: str) -> Forwarder:
+        forwarder = Forwarder(str(queue_dir), backend_url, str(tmp_path / "forwarder_state"))
         created.append(forwarder)
         return forwarder
 
@@ -101,11 +101,11 @@ def make_forwarder(tmp_path: Path) -> Iterator[Callable[[Path, str], Forwarder]]
 
 @pytest.fixture
 def forward(client: TestClient) -> Callable[[Path], list[int]]:
-    def forward_queue(queue_file: Path) -> list[int]:
-        return [
-            client.post("/events", json=json.loads(line)).status_code
-            for line in queue_file.read_text().splitlines()
-        ]
+    def forward_queue(queue_dir: Path) -> list[int]:
+        lines: list[str] = []
+        for segment in sorted(queue_dir.glob("*.jsonl*")):
+            lines += segment.read_text(encoding="utf-8").splitlines()
+        return [client.post("/events", json=json.loads(line)).status_code for line in lines]
 
     return forward_queue
 

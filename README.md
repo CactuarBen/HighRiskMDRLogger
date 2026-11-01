@@ -8,22 +8,28 @@ The components should be exported into the project under question via little to 
 A dummy adapter for the existing projects, that would attach to the main application doing processing, and demonstrating the contract against a real framework.
 
 ## Compliance Logging SDK (02-compliance-logging-sdk)
-The interceptor SDK, which contains the ComplianceLogger and a @trace decorator, as well as the Objects that would contain the necessary data, namely: ComplianceObject, SystemMetadata, ClinicalSession, InferenceResult. No network code in contained in this component, every captured event is written to a local append-only queue that is later polled. Automated tests were created to perform static-analysis test scans the files for any existing import statements dealing with connectivity and then fails to build if it detects any.
+The interceptor SDK, which contains the ComplianceLogger and a @trace decorator, as well as the Objects that would contain the necessary data, namely: ComplianceObject, SystemMetadata, ClinicalSession, InferenceResult. No network code in contained in this component, every captured event is appended to a local queue that is later polled. 
+The queue is a folder with one file per run of the application. When the logger starts it creates `queue_<start time>.jsonl.open` (the start time is unix time), and when the run ends it renames the file to `queue_<start time>.jsonl` (sealed): through `ComplianceLogger.close()`, or automatically when the process ends normally. 
+A killed process (crash, power loss) cannot seal its file, so the next start of the logger seals it before it creates its own (TODO: implement a notification system to let the user know about corrupted jsonl file). A sealed file is never written to again, so the queue can be cleaned up instead of growing forever. The start time in each name is always later than that of every file already in the folder, so the files sort in the order of the runs even if the clock of the device was set back. There is one writer per queue folder. A run that never ends keeps writing into one file, which grows until the application is restarted. Automated tests were created to perform static-analysis test scans the files for any existing import statements dealing with connectivity and then fails to build if it detects any.
 
-### Sample output into the jsonl queue of ComplianceLogger.write_event:
+### Sample lines in a file of the queue, written by ComplianceLogger.write_event:
 ```json
 {"event_id":"131a2c6d-e9b3-4e1f-933b-70d36eb2a2f3","timestamp":"2026-10-29T00:41:23.391853Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-2277f3ddd80c30d9a85a324facb482ab3c54062a30ebcf7956c4dc57670b82b2","inference_result":{"prediction":{"label":"healthy"},"confidence":0.79,"execution_time_ms":0.02968098851852119}}}
 {"event_id":"831f1b80-7a02-484c-b03f-5ea61d613fc3","timestamp":"2026-10-29T00:41:23.391931Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-c9220da099ae6381db577037e305d7ca942fa84609aa631471c6973a75d29485","inference_result":{"prediction":{"label":"tumor"},"confidence":0.67,"execution_time_ms":0.008660004823468626}}}
 ```
 
 ## Compliance Forwarder (03-compliance-forwarder)
-The compliance forwarder is a standalone Python process that polls the SDK’s local queue. Once the payload is captured, it uses an HTTP post call to deliver the events to the backend. The queue is durable, since it is a jsonl file that remains in place, meaning that if the forwarder crashes, the events will still be captured in the file for some time and rendered unprocessed, ideally alerting/halting processing. 
+The compliance forwarder is a standalone Python process that polls the SDK’s local queue. Once the payload is captured, it uses an HTTP post call to deliver the events to the backend. The queue is durable, since the files stay on the disk until they are delivered, meaning that if the forwarder or the backend is down, the events wait in the files.
+
+The forwarder remembers where it stopped in a cursor file (`state/cursor.txt`: the start time in the name of the file it is reading and the byte position in it), so after a restart it carries on from there. It reads a file line by line, so its memory use does not depend on the size of the queue (about 28 MB at 10,000 and at 300,000 queued events, also with all 300,000 in one file, measured). Once every event of a sealed file is delivered, the forwarder deletes that file, so delivered events do not pile up on the device a second time. It never deletes a file because of its number or its place in the order, only because it was delivered. The permanent copy, and the retention period, belong to the backend.
+
+Run it with `python -m compliance_forwarder.main --queue-dir queue --backend-url http://localhost:8000`.
 
 2XX responses successfully deliver the payload to backend
 
 Transient failures (connectivity errors, timeouts, 500 errors) are later re-tried with a continuously increasing time gap between them. 
 
-If a 400 response is received, then the event would be sent to the deadletter queue, since retrying that specific payload would fail identically forever and block the events that were following it.
+If a 4XX response is received, then the event would be sent to the deadletter queue, since retrying that specific payload would fail identically forever and block the events that were following it.
 
 1XX, 3XX and other responses are treated as warnings and processed same as transient issues (retry in some time)
 

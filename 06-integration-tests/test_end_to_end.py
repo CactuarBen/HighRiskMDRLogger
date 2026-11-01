@@ -1,5 +1,7 @@
 import hashlib
 import json
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,13 +16,17 @@ if TYPE_CHECKING:
     from compliance_backend.audit_log import AuditLog
 
 
-def read_queue(queue_file: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in queue_file.read_text().splitlines()]
+# the queue is a folder of numbered segments, sorting the names puts them in the order they were written
+def read_queue(queue_dir: Path) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for segment in sorted(queue_dir.glob("*.jsonl*")):
+        events += [json.loads(line) for line in segment.read_text(encoding="utf-8").splitlines()]
+    return events
 
 
 # runs the adapter once per scan, the way an application would
-def log_predictions(queue_file: Path, scans: list[bytes]) -> None:
-    adapter = ComplianceAdapter(str(queue_file), "demo-model", "1.0")
+def log_predictions(queue_dir: Path, scans: list[bytes]) -> None:
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
     for scan in scans:
         adapter.start(scan)
         adapter.finish({"label": "healthy"}, 0.9)
@@ -29,13 +35,13 @@ def log_predictions(queue_file: Path, scans: list[bytes]) -> None:
 def test_events_travel_from_adapter_to_backend(
     tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1", b"scan 2", b"scan 3"])
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1", b"scan 2", b"scan 3"])
 
-    codes = forward(queue_file)
+    codes = forward(queue_dir)
 
     assert codes == [201, 201, 201]
-    for sent in read_queue(queue_file):
+    for sent in read_queue(queue_dir):
         stored = client.get(f"/events/{sent['event_id']}").json()
         assert stored["model_name"] == sent["system"]["model_name"]
         assert stored["input_data_hash"] == sent["clinical_session"]["input_data_hash"]
@@ -46,11 +52,11 @@ def test_events_travel_from_adapter_to_backend(
 def test_delivering_the_queue_twice_stores_each_event_once(
     tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1", b"scan 2", b"scan 3"])
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1", b"scan 2", b"scan 3"])
 
-    forward(queue_file)
-    forward(queue_file)
+    forward(queue_dir)
+    forward(queue_dir)
 
     assert len(client.get("/events").json()) == 3
 
@@ -58,8 +64,8 @@ def test_delivering_the_queue_twice_stores_each_event_once(
 def test_a_failed_prediction_leaves_no_event(
     tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    adapter = ComplianceAdapter(str(queue_file), "demo-model", "1.0")
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
 
     for scan in (b"scan 1", b"bad scan", b"scan 3"):
         adapter.start(scan)
@@ -70,7 +76,7 @@ def test_a_failed_prediction_leaves_no_event(
         except ValueError as error:
             adapter.error(error)
 
-    codes = forward(queue_file)
+    codes = forward(queue_dir)
 
     assert codes == [201, 201]
     assert len(client.get("/events").json()) == 2
@@ -85,10 +91,10 @@ def test_a_tampered_row_no_longer_matches_its_signature(
 ) -> None:
     from compliance_backend.audit_log import AuditLog
 
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1"])
-    forward(queue_file)
-    event_id = read_queue(queue_file)[0]["event_id"]
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1"])
+    forward(queue_dir)
+    event_id = read_queue(queue_dir)[0]["event_id"]
 
     with session_factory() as db:
         row = db.get(AuditLog, event_id)
@@ -113,29 +119,29 @@ def stored_events(backend_url: str) -> list[dict[str, Any]]:
 def test_the_forwarder_delivers_what_the_adapter_logged(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1", b"scan 2", b"scan 3"])
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1", b"scan 2", b"scan 3"])
 
-    sent = make_forwarder(queue_file, live_backend).run_once()
+    sent = make_forwarder(queue_dir, live_backend).run_once()
 
     assert sent == 3
     stored = stored_events(live_backend)
-    assert {event["event_id"] for event in stored} == {event["event_id"] for event in read_queue(queue_file)}
+    assert {event["event_id"] for event in stored} == {event["event_id"] for event in read_queue(queue_dir)}
     assert all(len(event["signature"]) == 64 for event in stored)
 
 
 def test_events_wait_in_the_queue_while_the_backend_is_down(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1", b"scan 2"])
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1", b"scan 2"])
 
-    down = make_forwarder(queue_file, "http://127.0.0.1:1")  # nothing listens on port 1
+    down = make_forwarder(queue_dir, "http://127.0.0.1:1")  # nothing listens on port 1
     assert down.run_once() == 0
     assert down.failures == 1
     assert stored_events(live_backend) == []
 
-    up = make_forwarder(queue_file, live_backend)
+    up = make_forwarder(queue_dir, live_backend)
     assert up.run_once() == 2
     assert len(stored_events(live_backend)) == 2
 
@@ -143,13 +149,14 @@ def test_events_wait_in_the_queue_while_the_backend_is_down(
 def test_a_bad_line_is_dead_lettered_and_later_events_still_arrive(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1"])
-    with queue_file.open("a") as file:
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1"])
+    open_file = next(queue_dir.glob("queue_*.jsonl.open"))  # the file of the first run, nothing sealed it yet
+    with open_file.open("a") as file:
         file.write(json.dumps({"event_id": "broken"}) + "\n")  # the backend answers 422
-    log_predictions(queue_file, [b"scan 2"])
+    log_predictions(queue_dir, [b"scan 2"])
 
-    sent = make_forwarder(queue_file, live_backend).run_once()
+    sent = make_forwarder(queue_dir, live_backend).run_once()
 
     assert sent == 2
     assert len(stored_events(live_backend)) == 2
@@ -161,12 +168,12 @@ def test_a_bad_line_is_dead_lettered_and_later_events_still_arrive(
 def test_a_restarted_forwarder_sends_only_the_new_events(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    log_predictions(queue_file, [b"scan 1", b"scan 2"])
-    assert make_forwarder(queue_file, live_backend).run_once() == 2
+    queue_dir = tmp_path / "queue"
+    log_predictions(queue_dir, [b"scan 1", b"scan 2"])
+    assert make_forwarder(queue_dir, live_backend).run_once() == 2
 
-    log_predictions(queue_file, [b"scan 3"])
-    restarted = make_forwarder(queue_file, live_backend)
+    log_predictions(queue_dir, [b"scan 3"])
+    restarted = make_forwarder(queue_dir, live_backend)
 
     assert restarted.run_once() == 1
     assert len(stored_events(live_backend)) == 3
@@ -175,18 +182,105 @@ def test_a_restarted_forwarder_sends_only_the_new_events(
 def test_the_event_id_kept_by_the_application_finds_the_patients_event(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
-    queue_file = tmp_path / "queue.jsonl"
-    adapter = ComplianceAdapter(str(queue_file), "demo-model", "1.0")
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
     scans = {"patient-7": b"scan of patient 7", "patient-8": b"scan of patient 8"}
     event_ids: dict[str, str] = {}  # what the application stores in its own patient records
 
     for patient, scan in scans.items():
         adapter.start(scan)
         event_ids[patient] = adapter.finish({"label": "healthy"}, 0.9)
-    make_forwarder(queue_file, live_backend).run_once()
+    make_forwarder(queue_dir, live_backend).run_once()
 
     response = httpx.get(f"{live_backend}/events/{event_ids['patient-7']}")
 
     assert response.status_code == 200
     expected_hash = "sha256-" + hashlib.sha256(scans["patient-7"]).hexdigest()
     assert response.json()["input_data_hash"] == expected_hash  # patient 7's scan, not patient 8's
+
+
+# every run of the application writes its own file of the queue and seals it when the run ends.
+# once the backend has everything in a sealed file the forwarder deletes it
+def run_application(queue_dir: Path, scans: list[bytes]) -> list[str]:
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    event_ids: list[str] = []
+    for scan in scans:
+        adapter.start(scan)
+        event_ids.append(adapter.finish({"label": "healthy"}, 0.9))
+    adapter.logger.close()  # the run ends
+    return event_ids
+
+
+def test_delivered_files_are_deleted_so_the_queue_does_not_grow(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    for number in range(5):  # five runs of the application
+        run_application(queue_dir, [b"scan %d" % number])
+    assert len(list(queue_dir.iterdir())) == 5
+
+    sent = make_forwarder(queue_dir, live_backend).run_once()
+
+    assert sent == 5
+    assert len(stored_events(live_backend)) == 5
+    assert not list(queue_dir.iterdir())  # everything was delivered, nothing is left on the disk
+
+
+# the events must arrive in the order they were logged, also when they are spread over several runs
+def test_events_of_several_runs_arrive_in_the_order_they_were_logged(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    logged_ids = run_application(queue_dir, [b"scan 1", b"scan 2", b"scan 3"])
+    logged_ids += run_application(queue_dir, [b"scan 4", b"scan 5", b"scan 6"])
+    logged_ids += run_application(queue_dir, [b"scan 7", b"scan 8"])
+
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    stored = stored_events(live_backend)
+    stored_in_arrival_order = sorted(stored, key=lambda event: event["timestamp"])
+    assert [event["event_id"] for event in stored_in_arrival_order] == logged_ids
+
+
+# the bug that was found while redesigning: the application is started again after the forwarder delivered and
+# deleted everything, and the events of the new run were deleted without ever being sent
+def test_a_restart_of_the_application_after_everything_was_delivered_loses_nothing(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    forwarder = make_forwarder(queue_dir, live_backend)
+    run_application(queue_dir, [b"first run"])
+    assert forwarder.run_once() == 1
+    assert not list(queue_dir.iterdir())
+
+    second_run_ids = run_application(queue_dir, [b"second run"])
+
+    assert forwarder.run_once() == 1
+    assert second_run_ids[0] in {event["event_id"] for event in stored_events(live_backend)}
+
+
+# a power loss: the process is killed, nothing could seal its file. the next start of the application seals it
+KILLED_RUN = """
+import os, signal, sys
+from compliance_adapter.adapter import ComplianceAdapter
+
+adapter = ComplianceAdapter(sys.argv[1], "demo-model", "1.0")
+adapter.start(b"scan before the power loss")
+adapter.finish({"label": "healthy"}, 0.9)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+def test_events_written_before_a_power_loss_are_still_delivered(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    subprocess.run([sys.executable, "-c", KILLED_RUN, str(queue_dir)], check=False)
+    assert len(list(queue_dir.glob("*.jsonl.open"))) == 1  # killed, so nothing sealed the file
+
+    run_application(queue_dir, [b"scan after the restart"])
+    sent = make_forwarder(queue_dir, live_backend).run_once()
+
+    assert sent == 2
+    assert len(stored_events(live_backend)) == 2
+    assert not list(queue_dir.iterdir())
