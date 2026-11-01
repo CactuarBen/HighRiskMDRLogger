@@ -81,7 +81,14 @@ def test_an_event_with_a_data_controller_still_verifies(client: TestClient) -> N
 
 
 # the limit, stated by a test so it can not be forgotten: the signature covers five fields and the data controller
-# is not one of them, so changing it in the database is not detected. if the signature is ever extended to cover it,
+def remove_write_once_rules(db: Session) -> None:
+    from compliance_backend.write_once import DELETE_TRIGGER, NO_UPDATE_TRIGGER
+    from sqlalchemy import text
+
+    db.execute(text(f"DROP TRIGGER IF EXISTS {NO_UPDATE_TRIGGER}"))
+    db.execute(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))
+
+
 # this test has to change
 def test_a_change_to_the_data_controller_is_not_detected_yet(
     client: TestClient, session_factory: "sessionmaker[Session]"
@@ -90,6 +97,7 @@ def test_a_change_to_the_data_controller_is_not_detected_yet(
 
     client.post("/events", json=make_event())
     with session_factory() as db:
+        remove_write_once_rules(db)
         db.query(AuditLog).filter(AuditLog.event_id == "event-1").update({"data_controller_id": "someone-else"})
         db.commit()
 

@@ -4,12 +4,14 @@ import logging
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import SessionLocal
+from .write_once import allow_purge
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +33,7 @@ def purge(db: Session, purge_log: Path, dry_run: bool = False, now: datetime | N
         .filter(AuditLog.retention_expires_at <= now)
         .one()
     )
-    record = {
+    record: dict[str, Any] = {
         "purged_at": now.isoformat(),
         "deleted": count,
         "oldest_event": str(oldest),
@@ -40,8 +42,10 @@ def purge(db: Session, purge_log: Path, dry_run: bool = False, now: datetime | N
     with purge_log.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record) + "\n")
 
-    expired.delete(synchronize_session=False)
-    db.commit()
+    # the delete is only allowed inside this block, see write_once.py
+    with allow_purge(now):
+        expired.delete(synchronize_session=False)
+        db.commit()
     return count
 
 

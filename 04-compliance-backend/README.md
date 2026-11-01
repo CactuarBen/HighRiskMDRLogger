@@ -1,6 +1,8 @@
 The only part of the system that contains permanent records.
 Receives audit events, stores them in postgres database and allows audit to read them.
 
+Stored events are write-once: SQLite triggers refuse every UPDATE of `audit_logs` and every DELETE except the purge command's, which may only delete events whose retention period is over (`write_once.py`). Someone with administrator access to the database file can drop the triggers; the signature check (`GET /events/{id}/verify`) is the second line.
+
 - Functions:
 1) Receiving events from the forwarder, which sends it over POST request via HTTP
 2) Signs each received event by computing HMAC-SHA256 over the key fields (event_id, timestamp, model_name, version, input_data_hash)

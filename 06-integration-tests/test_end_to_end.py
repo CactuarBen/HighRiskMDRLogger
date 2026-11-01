@@ -100,6 +100,7 @@ def test_a_tampered_row_no_longer_matches_its_signature(
         row = db.get(AuditLog, event_id)
         assert row is not None
         assert row.signature == recompute_signature(row)  # untouched, signature matches
+        remove_write_once_rules(db)
         row.model_name = "tampered-model"
         db.commit()
 
@@ -329,6 +330,7 @@ def test_a_delivered_event_verifies_and_stops_verifying_once_its_row_is_changed(
     assert before == {"event_id": event_id, "signature_valid": True}
 
     with session_factory() as db:
+        remove_write_once_rules(db)
         db.query(AuditLog).filter(AuditLog.event_id == event_id).update({"model_name": "tampered-model"})
         db.commit()
 
@@ -403,3 +405,12 @@ def test_the_list_route_can_filter_events_that_were_delivered_by_the_forwarder(
     assert sorted(event["event_id"] for event in found) == sorted(event_ids)
     assert httpx.get(f"{live_backend}/events", params={"model_name": "another-model"}).json() == []
     assert httpx.get(f"{live_backend}/events", params={"from_time": "2999-01-01T00:00:00Z"}).json() == []
+
+# someone with administrator access to the database first removes the write-once rules, only then a row can be changed
+def remove_write_once_rules(db: Session) -> None:
+    from sqlalchemy import text
+
+    from compliance_backend.write_once import DELETE_TRIGGER, NO_UPDATE_TRIGGER
+
+    db.execute(text(f"DROP TRIGGER IF EXISTS {NO_UPDATE_TRIGGER}"))
+    db.execute(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))

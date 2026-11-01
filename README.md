@@ -47,6 +47,7 @@ Chain of events:
 5) Makes it possible to retrieve a specific id by eventId as well as allow filtering by model name, model version, time range and confidence range.
 6) Lets an auditor check a stored event with `GET /events/{event_id}/verify`: the backend signs the stored values again and says whether the result matches the stored signature.
 7) Refuses (`422`) an event without a `data_controller_id`, so every stored row says who is responsible for the data. The field is not part of the signature, so changing it afterwards is not detected by the verify route. A database created before this field existed has to be recreated (delete `audit.db`), and queue lines written before it existed are refused by the backend and end up in the forwarder dead letter file.
+8) Keeps stored events write-once in the database itself: SQLite triggers refuse every `UPDATE` of `audit_logs`, and refuse every `DELETE` except one made by the purge command (`compliance_backend/write_once.py`), and then only for events whose retention period is over.
 
 | Route | Answer |
 |---|---|

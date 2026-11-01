@@ -11,11 +11,14 @@ from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .schemas.verify_response import VerifyResponse
 from .signing import sign, verify
+from .write_once import install_rules
 
 # force minimum retention of 6 months as per EU AI ACT Article 06
 retention_days()
 
 Base.metadata.create_all(bind=engine)
+with engine.begin() as connection:
+    install_rules(connection)
 
 DbSession = Annotated[Session, Depends(get_db)]
 

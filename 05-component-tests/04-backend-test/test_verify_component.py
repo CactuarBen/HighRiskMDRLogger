@@ -23,11 +23,21 @@ def make_event(event_id: str = "event-1") -> dict[str, Any]:
     }
 
 
+# someone with administrator access to the database first removes the write-once rules, only then a row can be changed
+def remove_write_once_rules(db: Session) -> None:
+    from compliance_backend.write_once import DELETE_TRIGGER, NO_UPDATE_TRIGGER
+    from sqlalchemy import text
+
+    db.execute(text(f"DROP TRIGGER IF EXISTS {NO_UPDATE_TRIGGER}"))
+    db.execute(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))
+
+
 # changes a stored row directly in the database, around the API, the way someone with access to the database could
 def change_row(session_factory: "sessionmaker[Session]", row_id: str, /, **changes: Any) -> None:
     from compliance_backend.audit_log import AuditLog
 
     with session_factory() as db:
+        remove_write_once_rules(db)
         db.query(AuditLog).filter(AuditLog.event_id == row_id).update(changes)
         db.commit()
 
