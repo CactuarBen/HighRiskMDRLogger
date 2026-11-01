@@ -46,6 +46,7 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
                          confidence=event.clinical_session.inference_result.confidence,
                          execution_time_ms=event.clinical_session.inference_result.execution_time_ms,
                          signature=signature,
+                         data_controller_id=event.data_controller_id,
                          retention_expires_at=expiry_from_now())
     db.add(audit_log)
     db.commit()

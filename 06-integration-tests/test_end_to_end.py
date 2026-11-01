@@ -26,7 +26,7 @@ def read_queue(queue_dir: Path) -> list[dict[str, Any]]:
 
 # runs the adapter once per scan, the way an application would
 def log_predictions(queue_dir: Path, scans: list[bytes]) -> None:
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     for scan in scans:
         adapter.start(scan)
         adapter.finish({"label": "healthy"}, 0.9)
@@ -65,7 +65,7 @@ def test_a_failed_prediction_leaves_no_event(
     tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
 ) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     for scan in (b"scan 1", b"bad scan", b"scan 3"):
         adapter.start(scan)
@@ -183,7 +183,7 @@ def test_the_event_id_kept_by_the_application_finds_the_patients_event(
     tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
 ) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     scans = {"patient-7": b"scan of patient 7", "patient-8": b"scan of patient 8"}
     event_ids: dict[str, str] = {}  # what the application stores in its own patient records
 
@@ -202,7 +202,7 @@ def test_the_event_id_kept_by_the_application_finds_the_patients_event(
 # every run of the application writes its own file of the queue and seals it when the run ends.
 # once the backend has everything in a sealed file the forwarder deletes it
 def run_application(queue_dir: Path, scans: list[bytes]) -> list[str]:
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     event_ids: list[str] = []
     for scan in scans:
         adapter.start(scan)
@@ -264,7 +264,7 @@ KILLED_RUN = """
 import os, signal, sys
 from compliance_adapter.adapter import ComplianceAdapter
 
-adapter = ComplianceAdapter(sys.argv[1], "demo-model", "1.0")
+adapter = ComplianceAdapter(sys.argv[1], "demo-model", "1.0", "demo-hospital")
 adapter.start(b"scan before the power loss")
 adapter.finish({"label": "healthy"}, 0.9)
 os.kill(os.getpid(), signal.SIGKILL)
@@ -299,7 +299,7 @@ def test_a_prediction_with_numbers_lists_and_nested_values_reaches_the_backend_u
     "note": None,
 }
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
     event_id = adapter.finish(prediction, 0.93)
     adapter.logger.close()
@@ -319,7 +319,7 @@ def test_a_delivered_event_verifies_and_stops_verifying_once_its_row_is_changed(
     from compliance_backend.audit_log import AuditLog
 
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
     event_id = adapter.finish({"label": "healthy"}, 0.9)
     adapter.logger.close()
@@ -334,3 +334,58 @@ def test_a_delivered_event_verifies_and_stops_verifying_once_its_row_is_changed(
 
     after = httpx.get(f"{live_backend}/events/{event_id}/verify").json()
     assert after == {"event_id": event_id, "signature_valid": False}
+
+
+# the lesson of the defects L8 and L9 of the thesis: a field has to be followed through every layer, because a layer
+# can accept it and silently drop it. the data controller is looked at in the queue, in the answer of the API for one
+# event and for the list, and in the database row itself
+def test_the_data_controller_is_present_in_every_layer_from_the_application_to_the_database(
+    tmp_path: Path,
+    live_backend: str,
+    make_forwarder: Callable[[Path, str], Forwarder],
+    session_factory: "sessionmaker[Session]",
+) -> None:
+    from compliance_backend.audit_log import AuditLog
+
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "hospital-radiology-dept")
+    adapter.start(b"scan")
+    event_id = adapter.finish({"label": "healthy"}, 0.9)
+    adapter.logger.close()
+    assert read_queue(queue_dir)[0]["data_controller_id"] == "hospital-radiology-dept"
+
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    assert httpx.get(f"{live_backend}/events/{event_id}").json()["data_controller_id"] == "hospital-radiology-dept"
+    assert stored_events(live_backend)[0]["data_controller_id"] == "hospital-radiology-dept"
+    with session_factory() as db:
+        row = db.get(AuditLog, event_id)
+        assert row is not None
+        assert row.data_controller_id == "hospital-radiology-dept"
+
+
+# events that were written to the queue before the data controller existed do not have the field. the backend refuses
+# them with a client error, so the forwarder puts them aside and the events behind them are still delivered
+def test_an_event_from_before_the_data_controller_existed_is_put_aside_and_blocks_nothing(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    queue_dir.mkdir()
+    old_event = {
+        "event_id": "old-event",
+        "timestamp": "2026-10-29T10:00:00Z",
+        "system": {"model_name": "demo-model", "model_version": "1.0"},
+        "clinical_session": {
+            "input_data_hash": "sha256-abc",
+            "inference_result": {"prediction": {"label": "healthy"}, "confidence": 0.9, "execution_time_ms": 1.0},
+        },
+    }
+    (queue_dir / "queue_1.jsonl").write_text(json.dumps(old_event) + "\n", encoding="utf-8")
+    new_event_id = run_application(queue_dir, [b"scan after the upgrade"])[0]
+
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    assert [event["event_id"] for event in stored_events(live_backend)] == [new_event_id]
+    dead_letters = (tmp_path / "forwarder_state" / "dead_letter.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(dead_letters) == 1
+    assert "old-event" in dead_letters[0]

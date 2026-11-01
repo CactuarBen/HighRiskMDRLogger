@@ -20,7 +20,7 @@ def predict(image_bytes: bytes) -> tuple[dict[str, str], float]:  # pylint: disa
     return {"label": label}, confidence
 
 def main() -> None:
-    adapter = ComplianceAdapter("queue", "demo-model", "1.0")
+    adapter = ComplianceAdapter("queue", "demo-model", "1.0", "hospital-demo")
 
     scans = {"patient-1": b"first scan", "patient-2": b"second scan", "patient-3": b"third scan"}
 

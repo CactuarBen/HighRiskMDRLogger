@@ -23,6 +23,7 @@ def make_event(
         "event_id": event_id,
         "timestamp": timestamp,
         "system": {"model_name": "demo-model", "model_version": "1.0"},
+        "data_controller_id": "demo-hospital",
         "clinical_session": {
             "input_data_hash": "sha256-abc",
             "inference_result": {

@@ -14,11 +14,14 @@ logger = logging.getLogger(__name__)
 # bridge between the AI application and the compliance SDK
 class ComplianceAdapter:
 
-    # creates a ComplianceLogger for the queue folder and remembers model metadata
-    def __init__(self, queue_dir: str, model_name: str, model_version: str) -> None:
+    # creates a ComplianceLogger for the queue folder and remembers model metadata and who the data controller is.
+    def __init__(self, queue_dir: str, model_name: str, model_version: str, data_controller_id: str) -> None:
+        if not data_controller_id.strip():
+            raise ValueError("data_controller_id must name who is responsible for the data, it can not be empty")
         self.logger = ComplianceLogger(queue_dir)
         self.model_name = model_name
         self.model_version = model_version
+        self.data_controller_id = data_controller_id
         self.start_time: float | None = None
         self.input_hash: str | None = None
 
@@ -46,7 +49,11 @@ class ComplianceAdapter:
             model_name=self.model_name,
             model_version=self.model_version,
         )
-        event = ComplianceObject(system=system, clinical_session=session)
+        event = ComplianceObject(
+            system=system,
+            clinical_session=session,
+            data_controller_id=self.data_controller_id,
+        )
 
         self.logger.write_event(event)
         self.start_time = None

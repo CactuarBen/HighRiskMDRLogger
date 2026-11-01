@@ -25,7 +25,7 @@ def test_finish_writes_one_event(tmp_path: Path) -> None:
     # make a queue folder path inside tmp_path
     queue_dir = tmp_path / "queue"
     # create the adapter, call start() then finish()
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     # WHEN
     adapter.start(b"fake image bytes")
@@ -42,7 +42,7 @@ def test_finish_writes_one_event(tmp_path: Path) -> None:
 
 def test_event_contains_everything_that_was_passed_in(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "2.5")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "2.5", "demo-hospital")
 
     adapter.start(b"scan")
     adapter.finish({"label": "tumor"}, 0.83)
@@ -56,7 +56,7 @@ def test_event_contains_everything_that_was_passed_in(tmp_path: Path) -> None:
 
 def test_input_is_stored_as_a_sha256_fingerprint_only(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     patient_data = b"very secret patient scan"
 
     adapter.start(patient_data)
@@ -70,7 +70,7 @@ def test_input_is_stored_as_a_sha256_fingerprint_only(tmp_path: Path) -> None:
 
 def test_same_input_gives_the_same_hash(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     for _ in range(2):
         adapter.start(b"same scan")
@@ -82,7 +82,7 @@ def test_same_input_gives_the_same_hash(tmp_path: Path) -> None:
 
 def test_finish_without_confidence_still_writes_the_event(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     adapter.start(b"scan")
     adapter.finish({"label": "healthy"}, None)
@@ -93,7 +93,7 @@ def test_finish_without_confidence_still_writes_the_event(tmp_path: Path) -> Non
 
 def test_finish_before_start_is_refused_and_writes_nothing(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     with pytest.raises(RuntimeError, match="before start"):
         adapter.finish({"label": "healthy"}, 0.9)
@@ -103,7 +103,7 @@ def test_finish_before_start_is_refused_and_writes_nothing(tmp_path: Path) -> No
 
 def test_error_writes_no_event_but_logs_the_failure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
 
     with caplog.at_level(logging.ERROR):
@@ -116,7 +116,7 @@ def test_error_writes_no_event_but_logs_the_failure(tmp_path: Path, caplog: pyte
 # link between a patient and an event
 def test_finish_returns_the_id_of_the_event_it_logged(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     returned_ids: list[str] = []
     for scan in (b"scan 1", b"scan 2"):
@@ -128,7 +128,7 @@ def test_finish_returns_the_id_of_the_event_it_logged(tmp_path: Path) -> None:
 
 def test_every_event_gets_its_own_id(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     for scan in (b"scan 1", b"scan 2"):
         adapter.start(scan)
@@ -140,7 +140,7 @@ def test_every_event_gets_its_own_id(tmp_path: Path) -> None:
 
 def test_execution_time_is_measured(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     adapter.start(b"scan")
     adapter.finish({"label": "healthy"}, 0.9)
@@ -162,10 +162,32 @@ MIXED_PREDICTION: dict[str, Any] = {
 
 def test_a_prediction_with_numbers_lists_and_nested_values_is_logged(tmp_path: Path) -> None:
     queue_dir = tmp_path / "queue"
-    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
 
     adapter.start(b"scan")
     adapter.finish(MIXED_PREDICTION, 0.93)  # must not raise into the application
 
     event = read_events(queue_dir)[0]
     assert event["clinical_session"]["inference_result"]["prediction"] == MIXED_PREDICTION
+
+
+# who is responsible for the data goes onto every event, it is set once, when the adapter is created
+def test_the_event_carries_the_data_controller_of_the_adapter(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "hospital-radiology")
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    assert read_events(queue_dir)[0]["data_controller_id"] == "hospital-radiology"
+
+
+# a missing data controller has to be found when the application starts, not inside every inference later
+@pytest.mark.parametrize("value", ["", " ", "   "])
+def test_an_adapter_without_a_data_controller_is_refused_when_it_is_created(tmp_path: Path, value: str) -> None:
+    queue_dir = tmp_path / "queue"
+
+    with pytest.raises(ValueError, match="data_controller_id"):
+        ComplianceAdapter(str(queue_dir), "demo-model", "1.0", value)
+
+    assert not queue_dir.exists()  # it stopped before it created anything

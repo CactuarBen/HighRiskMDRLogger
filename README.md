@@ -6,6 +6,7 @@ The components should be exported into the project under question via little to 
 
 ## Project Specific Adapter (01-compliance-adapter)
 A dummy adapter for the existing projects, that would attach to the main application doing processing, and demonstrating the contract against a real framework.
+It is created with `ComplianceAdapter(queue_dir, model_name, model_version, data_controller_id)`. The `data_controller_id` names who is responsible for the data (for example the hospital) and goes into every event. An empty or blank value is refused when the adapter is created, so no event can be logged without it.
 
 ## Compliance Logging SDK (02-compliance-logging-sdk)
 The interceptor SDK, which contains the ComplianceLogger and a @trace decorator, as well as the Objects that would contain the necessary data, namely: ComplianceObject, SystemMetadata, ClinicalSession, InferenceResult. No network code in contained in this component, every captured event is appended to a local queue that is later polled. 
@@ -14,8 +15,8 @@ A killed process (crash, power loss) cannot seal its file, so the next start of 
 
 ### Sample lines in a file of the queue, written by ComplianceLogger.write_event:
 ```json
-{"event_id":"131a2c6d-e9b3-4e1f-933b-70d36eb2a2f3","timestamp":"2026-10-29T00:41:23.391853Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-2277f3ddd80c30d9a85a324facb482ab3c54062a30ebcf7956c4dc57670b82b2","inference_result":{"prediction":{"label":"healthy"},"confidence":0.79,"execution_time_ms":0.02968098851852119}}}
-{"event_id":"831f1b80-7a02-484c-b03f-5ea61d613fc3","timestamp":"2026-10-29T00:41:23.391931Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-c9220da099ae6381db577037e305d7ca942fa84609aa631471c6973a75d29485","inference_result":{"prediction":{"label":"tumor"},"confidence":0.67,"execution_time_ms":0.008660004823468626}}}
+{"event_id":"131a2c6d-e9b3-4e1f-933b-70d36eb2a2f3","timestamp":"2026-10-29T00:41:23.391853Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-2277f3ddd80c30d9a85a324facb482ab3c54062a30ebcf7956c4dc57670b82b2","inference_result":{"prediction":{"label":"healthy"},"confidence":0.79,"execution_time_ms":0.02968098851852119}},"data_controller_id":"hospital-demo"}
+{"event_id":"831f1b80-7a02-484c-b03f-5ea61d613fc3","timestamp":"2026-10-29T00:41:23.391931Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-c9220da099ae6381db577037e305d7ca942fa84609aa631471c6973a75d29485","inference_result":{"prediction":{"label":"tumor"},"confidence":0.67,"execution_time_ms":0.008660004823468626}},"data_controller_id":"hospital-demo"}
 ```
 
 ## Compliance Forwarder (03-compliance-forwarder)
@@ -45,6 +46,7 @@ Chain of events:
 4) Persists the event into a relational db. One row per event in the `audit_logs` table (SQLite, file `audit.db`). The row also gets `retention_expires_at`: the moment the backend received the event plus `RETENTION_DAYS` (default 180 days, the six-month minimum of AI Act articles 19 and 26; a value below 180, or one that is not a whole number, is refused and the backend does not start). It is counted from the moment of receipt and not from the event timestamp, because that comes from the clock of the device, which can be wrong.
 5) Makes it possible to retrieve a specific id by eventId or the events a page at a time (newest first, `limit` up to 1000, 100 by default, and `offset`).
 6) Lets an auditor check a stored event with `GET /events/{event_id}/verify`: the backend signs the stored values again and says whether the result matches the stored signature.
+7) Refuses (`422`) an event without a `data_controller_id`, so every stored row says who is responsible for the data. The field is not part of the signature, so changing it afterwards is not detected by the verify route. A database created before this field existed has to be recreated (delete `audit.db`), and queue lines written before it existed are refused by the backend and end up in the forwarder dead letter file.
 
 | Route | Answer |
 |---|---|

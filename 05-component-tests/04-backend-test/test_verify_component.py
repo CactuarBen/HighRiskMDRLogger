@@ -15,6 +15,7 @@ def make_event(event_id: str = "event-1") -> dict[str, Any]:
         "event_id": event_id,
         "timestamp": "2026-10-29T10:00:00Z",
         "system": {"model_name": "demo-model", "model_version": "1.0"},
+        "data_controller_id": "demo-hospital",
         "clinical_session": {
             "input_data_hash": "sha256-abc",
             "inference_result": {"prediction": {"label": "tumor"}, "confidence": 0.9, "execution_time_ms": 1.5},

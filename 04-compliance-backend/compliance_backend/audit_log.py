@@ -25,5 +25,7 @@ class AuditLog(Base):
     execution_time_ms: Mapped[float] = mapped_column(Float)   # how long the inference took
     signature: Mapped[str | None] = mapped_column(String)                          # added by the backend before saving
 
+    data_controller_id: Mapped[str] = mapped_column(String)
+
     # set by the backend when it stores the event: the purge may delete the event after this moment (UTC)
     retention_expires_at: Mapped[datetime] = mapped_column(DateTime)

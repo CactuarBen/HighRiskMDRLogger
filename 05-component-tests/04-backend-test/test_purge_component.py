@@ -32,6 +32,7 @@ def add_event(
         confidence=0.9,
         execution_time_ms=1.5,
         signature="signature",
+        data_controller_id="demo-hospital",
         retention_expires_at=expires_at,
     ))
     db.commit()

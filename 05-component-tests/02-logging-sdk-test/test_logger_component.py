@@ -15,6 +15,7 @@ from compliance_logging_sdk.model.clinical_session import ClinicalSession
 from compliance_logging_sdk.model.compliance_object import ComplianceObject
 from compliance_logging_sdk.model.inference_result import InferenceResult
 from compliance_logging_sdk.model.system_metadata import SystemMetadata
+from pydantic import ValidationError
 
 # modules that would mean the SDK talks to the network
 NETWORK_MODULES = {
@@ -48,6 +49,7 @@ def make_event(label: str = "healthy") -> ComplianceObject:
         # eventId gets assigned automatically
         # timestamp gets assigned automatically
         system=SystemMetadata(model_name="demo-model", model_version="1.0"),
+        data_controller_id="demo-hospital",
         clinical_session=ClinicalSession(
             input_data_hash="sha256-abc",
             inference_result=InferenceResult(prediction={"label": label}, confidence=0.9, execution_time_ms=1.5),
@@ -259,6 +261,7 @@ from compliance_logging_sdk.model.system_metadata import SystemMetadata
 logger = ComplianceLogger(sys.argv[1])
 logger.write_event(ComplianceObject(
     system=SystemMetadata(model_name="m", model_version="1"),
+    data_controller_id="demo-hospital",
     clinical_session=ClinicalSession(
         input_data_hash="h",
         inference_result=InferenceResult(prediction={"label": sys.argv[2]}, confidence=0.9, execution_time_ms=1.0),
@@ -308,6 +311,7 @@ def test_a_prediction_with_numbers_lists_and_nested_values_survives_the_queue(tm
     queue_dir = tmp_path / "queue"
     event = ComplianceObject(
         system=SystemMetadata(model_name="demo-model", model_version="1.0"),
+        data_controller_id="demo-hospital",
         clinical_session=ClinicalSession(
             input_data_hash="sha256-abc",
             inference_result=InferenceResult(prediction=MIXED_PREDICTION, confidence=0.93, execution_time_ms=1.5),
@@ -318,3 +322,28 @@ def test_a_prediction_with_numbers_lists_and_nested_values_survives_the_queue(tm
 
     line = read_lines(queue_dir)[0]
     assert ComplianceObject.model_validate_json(line).clinical_session.inference_result.prediction == MIXED_PREDICTION
+
+
+# the data controller is who is responsible for the data. it is on every record, so a record without one can not exist
+def test_the_data_controller_is_written_to_the_queue_line(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+
+    ComplianceLogger(str(queue_dir)).write_event(make_event())
+
+    assert json.loads(read_lines(queue_dir)[0])["data_controller_id"] == "demo-hospital"
+
+
+def test_an_event_without_a_data_controller_can_not_be_created() -> None:
+    data = make_event().model_dump()
+    del data["data_controller_id"]
+
+    with pytest.raises(ValidationError, match="data_controller_id"):
+        ComplianceObject(**data)
+
+
+@pytest.mark.parametrize("value", ["", " ", "   ", "\t"])
+def test_an_empty_or_blank_data_controller_can_not_be_used(value: str) -> None:
+    data = {**make_event().model_dump(), "data_controller_id": value}
+
+    with pytest.raises(ValidationError, match="data_controller_id"):
+        ComplianceObject(**data)
