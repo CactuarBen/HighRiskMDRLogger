@@ -44,17 +44,22 @@ Chain of events:
 3) Signs each new event with HMAC-SHA256 signature over `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash`, computed with a secret key stored at `SIGNING_KEY` env var. Without the key nobody can produce a matching signature, so a stored row that was changed no longer matches its signature.
 4) Persists the event into a relational db. One row per event in the `audit_logs` table (SQLite, file `audit.db`). The row also gets `retention_expires_at`: the moment the backend received the event plus `RETENTION_DAYS` (default 180 days, the six-month minimum of AI Act articles 19 and 26; a value below 180, or one that is not a whole number, is refused and the backend does not start). It is counted from the moment of receipt and not from the event timestamp, because that comes from the clock of the device, which can be wrong.
 5) Makes it possible to retrieve a specific id by eventId or the events a page at a time (newest first, `limit` up to 1000, 100 by default, and `offset`).
+6) Lets an auditor check a stored event with `GET /events/{event_id}/verify`: the backend signs the stored values again and says whether the result matches the stored signature.
 
 | Route | Answer |
 |---|---|
 | `POST /events` | `201` with the stored event, including its `signature` |
 | `GET /events/{event_id}` | `200` with the event, `404` if the id is unknown |
+| `GET /events/{event_id}/verify` | `200` with `{"event_id": ..., "signature_valid": true or false}`, `404` if the id is unknown |
 | `GET /events?limit=100&offset=0` | `200` with one page of events, newest first |
 
 Run it from the folder where `audit.db` should live:
 ```bash
 SIGNING_KEY=<your secret> uvicorn compliance_backend.main:app --port 8000
 ```
+
+### Checking a signature
+`GET /events/{event_id}/verify` signs the stored `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash` again with the key in `SIGNING_KEY` and compares the result with the stored signature. An event with a changed value in one of those five fields, with no signature, or with a signature made with another key answers `signature_valid: false`.
 
 ### Retention and the purge
 The events are kept until `retention_expires_at`. After that the purge command deletes them:

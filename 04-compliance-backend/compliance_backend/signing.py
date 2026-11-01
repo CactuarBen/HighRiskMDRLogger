@@ -37,3 +37,20 @@ def sign(
         message.encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+# checks the signature of a stored event: signs the stored values again and compares the result with the stored one.
+def verify(
+    event_id: str,
+    timestamp: datetime,
+    model_name: str,
+    model_version: str,
+    input_data_hash: str,
+    signature: str | None,
+) -> bool:
+    if signature is None:
+        return False
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    expected = sign(event_id, timestamp, model_name, model_version, input_data_hash)
+    return hmac.compare_digest(expected, signature)

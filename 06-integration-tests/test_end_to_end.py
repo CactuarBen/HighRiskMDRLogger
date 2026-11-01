@@ -308,3 +308,29 @@ def test_a_prediction_with_numbers_lists_and_nested_values_reaches_the_backend_u
 
     assert httpx.get(f"{live_backend}/events/{event_id}").json()["prediction"] == prediction
     assert not (tmp_path / "forwarder_state" / "dead_letter.jsonl").exists()  # nothing was rejected
+
+
+def test_a_delivered_event_verifies_and_stops_verifying_once_its_row_is_changed(
+    tmp_path: Path,
+    live_backend: str,
+    make_forwarder: Callable[[Path, str], Forwarder],
+    session_factory: "sessionmaker[Session]",
+) -> None:
+    from compliance_backend.audit_log import AuditLog
+
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter.start(b"scan")
+    event_id = adapter.finish({"label": "healthy"}, 0.9)
+    adapter.logger.close()
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    before = httpx.get(f"{live_backend}/events/{event_id}/verify").json()
+    assert before == {"event_id": event_id, "signature_valid": True}
+
+    with session_factory() as db:
+        db.query(AuditLog).filter(AuditLog.event_id == event_id).update({"model_name": "tampered-model"})
+        db.commit()
+
+    after = httpx.get(f"{live_backend}/events/{event_id}/verify").json()
+    assert after == {"event_id": event_id, "signature_valid": False}

@@ -8,7 +8,8 @@ from .database import Base, engine, get_db
 from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
-from .signing import sign
+from .schemas.verify_response import VerifyResponse
+from .signing import sign, verify
 
 # force minimum retention of 6 months as per EU AI ACT Article 06
 retention_days()
@@ -16,6 +17,8 @@ retention_days()
 Base.metadata.create_all(bind=engine)
 
 DbSession = Annotated[Session, Depends(get_db)]
+
+EVENT_NOT_FOUND = "Event not found, make sure the event id is correct"
 
 app = FastAPI(title="Compliance Backend")
 
@@ -54,8 +57,23 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
 def get_event(event_id: str, db: DbSession) -> AuditLog:
     audit_log = db.get(AuditLog, event_id)
     if audit_log is None:
-        raise HTTPException(status_code=404, detail="Event not found, make sure the event id is correct")
+        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
     return audit_log
+
+# incoming GET request that checks the signature of a stored event, by signing its stored values again
+# (for the auditor, who has to be able to show that a stored event was not changed afterwards)
+@app.get("/events/{event_id}/verify", response_model=VerifyResponse)
+def verify_event(event_id: str, db: DbSession) -> VerifyResponse:
+    audit_log = db.get(AuditLog, event_id)
+    if audit_log is None:
+        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+    signature_valid = verify(audit_log.event_id,
+                             audit_log.timestamp,
+                             audit_log.model_name,
+                             audit_log.model_version,
+                             audit_log.input_data_hash,
+                             audit_log.signature)
+    return VerifyResponse(event_id=audit_log.event_id, signature_valid=signature_valid)
 
 # incoming GET request that requests to show the persisted events, newest first, one page at a time
 # (returning all of them would use more and more memory as the table grows)
