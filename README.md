@@ -34,7 +34,7 @@ If a 4XX response is received, then the event would be sent to the deadletter qu
 1XX, 3XX and other responses are treated as warnings and processed same as transient issues (retry in some time)
 
 
-## Compliance Backend (04-compliance-backend)  - main service 
+## Compliance Backend (04-compliance-backend)  - main service, should be present on the medical device
 The only part of the system that holds permanent records. 
 It is a FastAPI service that gets the events from the forwarder, signs them, stores them and then an auditor can request them.
 
@@ -42,16 +42,26 @@ Chain of events:
 1) Receives events through `POST /events` accepts the JSON the SDK wrote to the queue.
 2) Ignores duplicates by checking `event_id`,so that the forwarder can resend an event after a timeout or a crash.
 3) Signs each new event with HMAC-SHA256 signature over `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash`, computed with a secret key stored at `SIGNING_KEY` env var. Without the key nobody can produce a matching signature, so a stored row that was changed no longer matches its signature.
-4) Persists the event into a relational db. One row per event in the `audit_logs` table (SQLite, file `audit.db`).
-5) Makes it possible to retrieve a specific id by eventId or all events
+4) Persists the event into a relational db. One row per event in the `audit_logs` table (SQLite, file `audit.db`). The row also gets `retention_expires_at`: the moment the backend received the event plus `RETENTION_DAYS` (default 180 days, the six-month minimum of AI Act articles 19 and 26). It is counted from the moment of receipt and not from the event timestamp, because that comes from the clock of the device, which can be wrong.
+5) Makes it possible to retrieve a specific id by eventId or the events a page at a time (newest first, `limit` up to 1000, 100 by default, and `offset`).
 
 | Route | Answer |
 |---|---|
 | `POST /events` | `201` with the stored event, including its `signature` |
 | `GET /events/{event_id}` | `200` with the event, `404` if the id is unknown |
-| `GET /events` | `200` with all events, newest first |
+| `GET /events?limit=100&offset=0` | `200` with one page of events, newest first |
 
 Run it from the folder where `audit.db` should live:
 ```bash
 SIGNING_KEY=<your secret> uvicorn compliance_backend.main:app --port 8000
 ```
+
+### Retention and the purge
+The events are kept until `retention_expires_at`. After that the purge command deletes them:
+```bash
+python -m compliance_backend.purge --dry-run      # only counts the events that are past their retention
+python -m compliance_backend.purge                # deletes them
+```
+It is meant to be started by a timer (cron or a systemd timer) and is not an endpoint of the API on purpose, as the API has no authentication. Every run that deletes events first adds a line to the purge log (`purge_log.jsonl`, or the file in `PURGE_LOG`) with the time, the number of deleted events and the oldest and newest of them, so events are never deleted without a trace. SQLite does not shrink its file after deleting, it reuses the freed space.
+
+Note: a database created before `retention_expires_at` existed has to be recreated, the table is not migrated.

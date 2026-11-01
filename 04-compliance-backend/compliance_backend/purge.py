@@ -1,0 +1,67 @@
+import argparse
+import json
+import logging
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from .audit_log import AuditLog
+from .database import SessionLocal
+
+logger = logging.getLogger(__name__)
+
+
+# deletes the events whose retention period is over and returns how many there were.
+# with dry_run nothing is deleted, the events are only counted.
+# a line about every run that deletes something is added to the purge log. it is written BEFORE the delete,
+# so events are never deleted without a trace of it
+def purge(db: Session, purge_log: Path, dry_run: bool = False, now: datetime | None = None) -> int:
+    now = now if now is not None else datetime.now(UTC)
+    expired = db.query(AuditLog).filter(AuditLog.retention_expires_at <= now)
+
+    count = expired.count()
+    if count == 0 or dry_run:
+        return count
+
+    oldest, newest = (
+        db.query(func.min(AuditLog.timestamp), func.max(AuditLog.timestamp))
+        .filter(AuditLog.retention_expires_at <= now)
+        .one()
+    )
+    record = {
+        "purged_at": now.isoformat(),
+        "deleted": count,
+        "oldest_event": str(oldest),
+        "newest_event": str(newest),
+    }
+    with purge_log.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(record) + "\n")
+
+    expired.delete(synchronize_session=False)
+    db.commit()
+    return count
+
+
+# python -m compliance_backend.purge --dry-run
+# meant to be started by a timer (cron or a systemd timer), it is not an endpoint of the API on purpose
+def main() -> None:
+    parser = argparse.ArgumentParser(description="delete the events whose retention period is over")
+    parser.add_argument("--dry-run", action="store_true", help="only count the events, delete nothing")
+    parser.add_argument(
+        "--purge-log",
+        default=os.environ.get("PURGE_LOG", "purge_log.jsonl"),
+        help="the file that gets a line for every purge that deleted events",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    with SessionLocal() as db:
+        count = purge(db, Path(args.purge_log), dry_run=args.dry_run)
+    logger.info("%s %d expired events", "would delete" if args.dry_run else "deleted", count)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,10 +1,11 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import Base, engine, get_db
+from .retention import expiry_from_now
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .signing import sign
@@ -38,7 +39,8 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
                          prediction=event.clinical_session.inference_result.prediction,
                          confidence=event.clinical_session.inference_result.confidence,
                          execution_time_ms=event.clinical_session.inference_result.execution_time_ms,
-                         signature=signature)
+                         signature=signature,
+                         retention_expires_at=expiry_from_now())
     db.add(audit_log)
     db.commit()
     db.refresh(audit_log)
@@ -52,8 +54,13 @@ def get_event(event_id: str, db: DbSession) -> AuditLog:
         raise HTTPException(status_code=404, detail="Event not found, make sure the event id is correct")
     return audit_log
 
-# incoming GET request that requests to show all the persisted events
+# incoming GET request that requests to show the persisted events, newest first, one page at a time
+# (returning all of them would use more and more memory as the table grows)
 @app.get("/events", response_model=list[EventResponse])
-def list_events(db: DbSession) -> list[AuditLog]:
-    audit_log_all_events = db.query(AuditLog).order_by(AuditLog.timestamp.desc()).all()
-    return audit_log_all_events
+def list_events(
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[AuditLog]:
+    query = db.query(AuditLog).order_by(AuditLog.timestamp.desc(), AuditLog.event_id)
+    return query.offset(offset).limit(limit).all()

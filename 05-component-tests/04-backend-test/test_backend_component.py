@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -124,3 +124,74 @@ def test_signature_depends_on_the_secret_key(
         row = db.get(AuditLog, "event-1")
         assert row is not None
         assert row.signature != recompute_signature(row)
+
+
+# retention: the backend stamps the moment after which the purge may delete the event
+# (the thesis default is 180 days, the six months the AI Act asks for as a minimum)
+def stored_expiry(client: TestClient, event_id: str = "event-1") -> datetime:
+    return datetime.fromisoformat(client.get(f"/events/{event_id}").json()["retention_expires_at"])
+
+
+def seconds_between(first: datetime, second: datetime) -> float:
+    return abs((first - second).total_seconds())
+
+
+def test_an_event_is_kept_for_180_days_by_default(client: TestClient) -> None:
+    client.post("/events", json=make_event())
+
+    expected = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=180)
+    assert seconds_between(stored_expiry(client), expected) < 60
+
+
+def test_the_retention_period_can_be_changed_with_an_environment_variable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RETENTION_DAYS", "30")
+    client.post("/events", json=make_event())
+
+    expected = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=30)
+    assert seconds_between(stored_expiry(client), expected) < 60
+
+
+# the timestamp of the event comes from the clock of the device, which can be wrong
+def test_retention_is_counted_from_the_moment_of_receipt_not_from_the_event_timestamp(client: TestClient) -> None:
+    client.post("/events", json=make_event(timestamp="2020-01-01T00:00:00Z"))
+
+    expected = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=180)
+    assert seconds_between(stored_expiry(client), expected) < 60
+
+
+# paging of GET /events, the list is newest first
+def post_events(client: TestClient, count: int) -> None:
+    for number in range(count):
+        client.post("/events", json=make_event(f"event-{number:03d}", f"2026-10-29T10:{number % 60:02d}:00Z"))
+
+
+def test_list_returns_one_page_at_a_time(client: TestClient) -> None:
+    client.post("/events", json=make_event("event-1", "2026-10-29T10:00:00Z"))
+    client.post("/events", json=make_event("event-2", "2026-10-29T11:00:00Z"))
+    client.post("/events", json=make_event("event-3", "2026-10-29T12:00:00Z"))
+    client.post("/events", json=make_event("event-4", "2026-10-29T13:00:00Z"))
+    client.post("/events", json=make_event("event-5", "2026-10-29T14:00:00Z"))
+
+    first_page = [event["event_id"] for event in client.get("/events?limit=2").json()]
+    second_page = [event["event_id"] for event in client.get("/events?limit=2&offset=2").json()]
+    last_page = [event["event_id"] for event in client.get("/events?limit=2&offset=4").json()]
+
+    assert first_page == ["event-5", "event-4"]
+    assert second_page == ["event-3", "event-2"]
+    assert last_page == ["event-1"]
+    assert client.get("/events?limit=2&offset=10").json() == []
+
+
+def test_list_returns_at_most_100_events_unless_asked_for_more(client: TestClient) -> None:
+    post_events(client, 105)
+
+    assert len(client.get("/events").json()) == 100
+    assert len(client.get("/events?limit=105").json()) == 105
+
+
+def test_list_refuses_a_page_size_that_is_too_big_or_makes_no_sense(client: TestClient) -> None:
+    assert client.get("/events?limit=0").status_code == 422
+    assert client.get("/events?limit=1001").status_code == 422
+    assert client.get("/events?offset=-1").status_code == 422

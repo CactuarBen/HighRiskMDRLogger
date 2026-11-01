@@ -17,3 +17,4 @@ class EventResponse(BaseModel):
     confidence: float | None
     execution_time_ms: float
     signature: str | None
+    retention_expires_at: datetime
