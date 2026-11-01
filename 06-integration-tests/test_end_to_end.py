@@ -284,3 +284,27 @@ def test_events_written_before_a_power_loss_are_still_delivered(
     assert sent == 2
     assert len(stored_events(live_backend)) == 2
     assert not list(queue_dir.iterdir())
+
+
+# a model output travels the whole way: the application, the queue, the forwarder, the backend, and back out of the API
+def test_a_prediction_with_numbers_lists_and_nested_values_reaches_the_backend_unchanged(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    prediction: dict[str, Any] = {
+    "label": "tumor",
+    "probability": 0.93,
+    "scores": [0.07, 0.93],
+    "region": {"x": 120, "y": 48},
+    "reviewed": False,
+    "note": None,
+}
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+    adapter.start(b"scan")
+    event_id = adapter.finish(prediction, 0.93)
+    adapter.logger.close()
+
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    assert httpx.get(f"{live_backend}/events/{event_id}").json()["prediction"] == prediction
+    assert not (tmp_path / "forwarder_state" / "dead_letter.jsonl").exists()  # nothing was rejected

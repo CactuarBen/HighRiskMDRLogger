@@ -195,3 +195,28 @@ def test_list_refuses_a_page_size_that_is_too_big_or_makes_no_sense(client: Test
     assert client.get("/events?limit=0").status_code == 422
     assert client.get("/events?limit=1001").status_code == 422
     assert client.get("/events?offset=-1").status_code == 422
+
+
+# a model output is not only text: a label next to a probability, a list of scores, a nested dictionary ...
+MIXED_PREDICTION: dict[str, Any] = {
+    "label": "tumor",
+    "probability": 0.93,
+    "scores": [0.07, 0.93],
+    "region": {"x": 120, "y": 48},
+    "reviewed": False,
+    "note": None,
+}
+
+
+def test_a_prediction_with_numbers_lists_and_nested_values_is_stored_and_returned_unchanged(
+    client: TestClient,
+) -> None:
+    event = make_event()
+    event["clinical_session"]["inference_result"]["prediction"] = MIXED_PREDICTION
+
+    response = client.post("/events", json=event)
+
+    assert response.status_code == 201
+    assert response.json()["prediction"] == MIXED_PREDICTION
+    assert client.get("/events/event-1").json()["prediction"] == MIXED_PREDICTION
+    assert client.get("/events").json()[0]["prediction"] == MIXED_PREDICTION

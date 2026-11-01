@@ -8,8 +8,6 @@ import pytest
 from compliance_adapter.adapter import ComplianceAdapter
 
 
-# the queue is a folder of numbered segments (00000001.jsonl.open, 00000002.jsonl ...), sorting the names
-# puts them in the order they were written. returns the lines of all of them
 def read_lines(queue_dir: Path) -> list[str]:
     lines: list[str] = []
     for segment in sorted(queue_dir.glob("*.jsonl*")):
@@ -149,3 +147,25 @@ def test_execution_time_is_measured(tmp_path: Path) -> None:
 
     execution_time = read_events(queue_dir)[0]["clinical_session"]["inference_result"]["execution_time_ms"]
     assert 0 <= execution_time < 1000
+
+
+# a model output is not only text: a label next to a probability, a list of scores, a nested dictionary ...
+MIXED_PREDICTION: dict[str, Any] = {
+    "label": "tumor",
+    "probability": 0.93,
+    "scores": [0.07, 0.93],
+    "region": {"x": 120, "y": 48},
+    "reviewed": False,
+    "note": None,
+}
+
+
+def test_a_prediction_with_numbers_lists_and_nested_values_is_logged(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0")
+
+    adapter.start(b"scan")
+    adapter.finish(MIXED_PREDICTION, 0.93)  # must not raise into the application
+
+    event = read_events(queue_dir)[0]
+    assert event["clinical_session"]["inference_result"]["prediction"] == MIXED_PREDICTION

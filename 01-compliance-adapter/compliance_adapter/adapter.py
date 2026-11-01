@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import time
+from typing import Any
 
 from compliance_logging_sdk.core import ComplianceLogger
 from compliance_logging_sdk.model.clinical_session import ClinicalSession
@@ -26,7 +27,7 @@ class ComplianceAdapter:
         self.start_time = time.perf_counter()
         self.input_hash = "sha256-" + hashlib.sha256(input_bytes).hexdigest()
 
-    def finish(self, prediction: dict[str, str], confidence: float | None) -> str:
+    def finish(self, prediction: dict[str, Any], confidence: float | None) -> str:
         if self.start_time is None or self.input_hash is None:
             raise RuntimeError("finish() called before start()")
 

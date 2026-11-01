@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import compliance_logging_sdk
 import pytest
@@ -290,3 +291,30 @@ def test_a_killed_process_leaves_its_file_open_and_the_next_start_seals_it(tmp_p
 
     assert suffixes(queue_dir) == [".jsonl", ".open"]
     assert labels(queue_dir) == ["killed"]
+
+
+# the values of a prediction can be anything json can hold, not only text
+MIXED_PREDICTION: dict[str, Any] = {
+    "label": "tumor",
+    "probability": 0.93,
+    "scores": [0.07, 0.93],
+    "region": {"x": 120, "y": 48},
+    "reviewed": False,
+    "note": None,
+}
+
+
+def test_a_prediction_with_numbers_lists_and_nested_values_survives_the_queue(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    event = ComplianceObject(
+        system=SystemMetadata(model_name="demo-model", model_version="1.0"),
+        clinical_session=ClinicalSession(
+            input_data_hash="sha256-abc",
+            inference_result=InferenceResult(prediction=MIXED_PREDICTION, confidence=0.93, execution_time_ms=1.5),
+        ),
+    )
+
+    ComplianceLogger(str(queue_dir)).write_event(event)
+
+    line = read_lines(queue_dir)[0]
+    assert ComplianceObject.model_validate_json(line).clinical_session.inference_result.prediction == MIXED_PREDICTION
