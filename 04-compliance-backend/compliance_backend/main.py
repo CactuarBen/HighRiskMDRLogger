@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -76,13 +77,44 @@ def verify_event(event_id: str, db: DbSession) -> VerifyResponse:
                              audit_log.signature)
     return VerifyResponse(event_id=audit_log.event_id, signature_valid=signature_valid)
 
+
+def to_database_time(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
 # incoming GET request that requests to show the persisted events, newest first, one page at a time
-# (returning all of them would use more and more memory as the table grows)
 @app.get("/events", response_model=list[EventResponse])
-def list_events(
+def list_events(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
+    model_name: str | None = None,
+    model_version: str | None = None,
+    from_time: datetime | None = None,
+    to_time: datetime | None = None,
+    min_confidence: float | None = None,
+    max_confidence: float | None = None,
 ) -> list[AuditLog]:
-    query = db.query(AuditLog).order_by(AuditLog.timestamp.desc(), AuditLog.event_id)
+    if from_time is not None and to_time is not None and to_database_time(from_time) >= to_database_time(to_time):
+        raise HTTPException(status_code=422, detail="from_time has to be earlier than to_time")
+    if min_confidence is not None and max_confidence is not None and min_confidence > max_confidence:
+        raise HTTPException(status_code=422, detail="min_confidence can not be bigger than max_confidence")
+
+    query = db.query(AuditLog)
+    if model_name is not None:
+        query = query.filter(AuditLog.model_name == model_name)
+    if model_version is not None:
+        query = query.filter(AuditLog.model_version == model_version)
+    if from_time is not None:
+        query = query.filter(AuditLog.timestamp >= to_database_time(from_time))
+    if to_time is not None:
+        query = query.filter(AuditLog.timestamp < to_database_time(to_time))
+    if min_confidence is not None:
+        query = query.filter(AuditLog.confidence >= min_confidence)
+    if max_confidence is not None:
+        query = query.filter(AuditLog.confidence <= max_confidence)
+
+    query = query.order_by(AuditLog.timestamp.desc(), AuditLog.event_id)
     return query.offset(offset).limit(limit).all()

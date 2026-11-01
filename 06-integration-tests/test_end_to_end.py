@@ -389,3 +389,17 @@ def test_an_event_from_before_the_data_controller_existed_is_put_aside_and_block
     dead_letters = (tmp_path / "forwarder_state" / "dead_letter.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(dead_letters) == 1
     assert "old-event" in dead_letters[0]
+
+
+# the filters of the list route work on events that really travelled through the queue and the forwarder
+def test_the_list_route_can_filter_events_that_were_delivered_by_the_forwarder(
+    tmp_path: Path, live_backend: str, make_forwarder: Callable[[Path, str], Forwarder]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    event_ids = run_application(queue_dir, [b"first scan", b"second scan"])
+    make_forwarder(queue_dir, live_backend).run_once()
+
+    found = httpx.get(f"{live_backend}/events", params={"model_name": "demo-model", "model_version": "1.0"}).json()
+    assert sorted(event["event_id"] for event in found) == sorted(event_ids)
+    assert httpx.get(f"{live_backend}/events", params={"model_name": "another-model"}).json() == []
+    assert httpx.get(f"{live_backend}/events", params={"from_time": "2999-01-01T00:00:00Z"}).json() == []
