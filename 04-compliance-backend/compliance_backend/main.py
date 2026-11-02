@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from .audit_log import AuditLog
 from .database import Base, engine, get_db
 from .model_metadata import router as model_metadata_router
+from .oversight import OversightRecord
 from .oversight import router as oversight_router
 from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
@@ -109,6 +110,7 @@ def list_events(  # pylint: disable=too-many-arguments,too-many-positional-argum
     to_time: datetime | None = None,
     min_confidence: float | None = None,
     max_confidence: float | None = None,
+    human_verifier_id: str | None = None,
 ) -> list[AuditLog]:
     if from_time is not None and to_time is not None and to_database_time(from_time) >= to_database_time(to_time):
         raise HTTPException(status_code=422, detail="from_time has to be earlier than to_time")
@@ -128,6 +130,11 @@ def list_events(  # pylint: disable=too-many-arguments,too-many-positional-argum
         query = query.filter(AuditLog.confidence >= min_confidence)
     if max_confidence is not None:
         query = query.filter(AuditLog.confidence <= max_confidence)
+
+    if human_verifier_id is not None:
+        # the events this clinician made a decision about (accepted or overridden), each event once
+        decided = db.query(OversightRecord.event_id).filter(OversightRecord.human_verifier_id == human_verifier_id)
+        query = query.filter(AuditLog.event_id.in_(decided))
 
     query = query.order_by(AuditLog.timestamp.desc(), AuditLog.event_id)
     return query.offset(offset).limit(limit).all()
