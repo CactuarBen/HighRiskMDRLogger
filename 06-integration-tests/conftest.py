@@ -22,9 +22,10 @@ if TYPE_CHECKING:
 @pytest.fixture
 def session_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator["sessionmaker[Session]"]:
     monkeypatch.chdir(tmp_path)
-    # importing audit_log and model_metadata registers the tables on Base, nothing in this file uses the names
+    # importing audit_log, model_metadata and oversight registers the tables on Base, nothing in this file uses the names
     from compliance_backend import audit_log  # noqa: F401  # pylint: disable=unused-import
     from compliance_backend import model_metadata  # noqa: F401  # pylint: disable=unused-import
+    from compliance_backend import oversight  # noqa: F401  # pylint: disable=unused-import
     from compliance_backend.database import Base
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

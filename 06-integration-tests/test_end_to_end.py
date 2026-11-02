@@ -435,3 +435,26 @@ def test_the_preprocessing_steps_reach_the_backend(
     assert forward(queue_dir) == [201]
 
     assert client.get(f"/events/{event_id}").json()["preprocessing"] == steps
+
+
+# the whole way of a decision: the event comes from the application, the clinician overrides it afterwards
+def test_a_clinician_can_override_an_event_that_came_through_the_queue(
+    tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    adapter.start(b"scan")
+    event_id = adapter.finish({"label": "tumor"}, 0.7)
+    assert forward(queue_dir) == [201]
+
+    decision = client.post("/oversight/override", json={
+        "event_id": event_id,
+        "human_verifier_id": "dr-smith",
+        "override_flag": True,
+        "override_justification": "a vessel, not a tumour",
+    })
+
+    assert decision.status_code == 201
+    history = client.get(f"/oversight/override/{event_id}").json()
+    assert [(r["human_verifier_id"], r["override_flag"]) for r in history] == [("dr-smith", True)]
+    assert client.get(f"/events/{event_id}/verify").json()["signature_valid"] is True

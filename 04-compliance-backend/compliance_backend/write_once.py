@@ -10,6 +10,8 @@ from sqlalchemy.engine import Connection, Engine
 
 NO_UPDATE_TRIGGER = "audit_logs_no_update"
 DELETE_TRIGGER = "audit_logs_delete_only_by_purge"
+OVERSIGHT_NO_UPDATE_TRIGGER = "oversight_records_no_update"
+OVERSIGHT_DELETE_TRIGGER = "oversight_records_delete_only_by_purge"
 METADATA_NO_UPDATE_TRIGGER = "model_metadata_no_update"
 METADATA_NO_DELETE_TRIGGER = "model_metadata_no_delete"
 
@@ -27,6 +29,25 @@ RULES = (
     WHEN write_once_delete_allowed(OLD.retention_expires_at) = 0
     BEGIN
         SELECT RAISE(ABORT, 'a stored event can only be deleted by the purge, after its retention period');
+    END
+    """,
+)
+
+# the records of the clinician's decisions are kept like the events: never changed, deleted only by the purge
+OVERSIGHT_RULES = (
+    f"""
+    CREATE TRIGGER IF NOT EXISTS {OVERSIGHT_NO_UPDATE_TRIGGER}
+    BEFORE UPDATE ON oversight_records
+    BEGIN
+        SELECT RAISE(ABORT, 'a stored oversight record can not be changed');
+    END
+    """,
+    f"""
+    CREATE TRIGGER IF NOT EXISTS {OVERSIGHT_DELETE_TRIGGER}
+    BEFORE DELETE ON oversight_records
+    WHEN write_once_delete_allowed(OLD.retention_expires_at) = 0
+    BEGIN
+        SELECT RAISE(ABORT, 'a stored oversight record can only be deleted by the purge, after its retention period');
     END
     """,
 )
@@ -50,7 +71,7 @@ METADATA_RULES = (
 )
 
 # the rules of every table. a table that does not exist (yet) is skipped, install_rules runs again when it is created
-RULES_BY_TABLE = {"audit_logs": RULES, "model_metadata": METADATA_RULES}
+RULES_BY_TABLE = {"audit_logs": RULES, "oversight_records": OVERSIGHT_RULES, "model_metadata": METADATA_RULES}
 
 # the moment the running purge works with, None as long as no purge runs
 _purge_now: ContextVar[datetime | None] = ContextVar("purge_now", default=None)

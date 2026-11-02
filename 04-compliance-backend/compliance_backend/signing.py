@@ -1,7 +1,9 @@
 import hashlib
 import hmac
+import json
 import os
 from datetime import UTC, datetime
+from typing import Any
 
 
 # reads the env var SIGNING_KEY. there is no default on purpose: a key that everyone knows (from the source code)
@@ -58,3 +60,16 @@ def verify(
         timestamp = timestamp.replace(tzinfo=UTC)
     expected = sign(event_id, timestamp, model_name, model_version, input_data_hash)
     return hmac.compare_digest(expected, signature)
+
+
+# the signature of any record: HMAC-SHA256 over the values as json. json keeps the borders between the values
+# unambiguous also when a value is free text, which may contain any character (a separator character would not)
+def sign_values(values: list[Any]) -> str:
+    message = json.dumps(values, separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(get_signing_key().encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def verify_values(values: list[Any], signature: str | None) -> bool:
+    if signature is None:
+        return False
+    return hmac.compare_digest(sign_values(values), signature)

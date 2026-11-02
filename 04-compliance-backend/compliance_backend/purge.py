@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import SessionLocal
+from .oversight import OversightRecord
 from .write_once import allow_purge
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,37 @@ def purge(db: Session, purge_log: Path, dry_run: bool = False, now: datetime | N
     return count
 
 
+# the same for the decisions of the clinicians (oversight records): they are kept for the retention period counted
+# from the moment they were made, and then deleted by the purge, with a line in the purge log written BEFORE the delete
+def purge_oversight(db: Session, purge_log: Path, dry_run: bool = False, now: datetime | None = None) -> int:
+    now = now if now is not None else datetime.now(UTC)
+    expired = db.query(OversightRecord).filter(OversightRecord.retention_expires_at <= now)
+
+    count = expired.count()
+    if count == 0 or dry_run:
+        return count
+
+    oldest, newest = (
+        db.query(func.min(OversightRecord.verified_at), func.max(OversightRecord.verified_at))
+        .filter(OversightRecord.retention_expires_at <= now)
+        .one()
+    )
+    record: dict[str, Any] = {
+        "purged_at": now.isoformat(),
+        "table": "oversight_records",
+        "deleted": count,
+        "oldest_record": str(oldest),
+        "newest_record": str(newest),
+    }
+    with purge_log.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(record) + "\n")
+
+    with allow_purge(now):
+        expired.delete(synchronize_session=False)
+        db.commit()
+    return count
+
+
 # python -m compliance_backend.purge --dry-run
 # meant to be started by a timer (cron or a systemd timer), it is not an endpoint of the API on purpose
 def main() -> None:
@@ -64,7 +96,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     with SessionLocal() as db:
         count = purge(db, Path(args.purge_log), dry_run=args.dry_run)
-    logger.info("%s %d expired events", "would delete" if args.dry_run else "deleted", count)
+        decisions = purge_oversight(db, Path(args.purge_log), dry_run=args.dry_run)
+    verb = "would delete" if args.dry_run else "deleted"
+    logger.info("%s %d expired events and %d expired oversight records", verb, count, decisions)
 
 
 if __name__ == "__main__":

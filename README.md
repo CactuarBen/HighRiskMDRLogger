@@ -69,6 +69,8 @@ Chain of events:
 
 9) Registers the metadata of the model versions (`model_metadata` table): what the model is for, its validated performance, its limitations and what changed in each version, so that a deployer can see them and the history of versions (AI Act Article 13(3)). A registered version is write-once as well: the database refuses to change or delete it (a change is a new version), and the purge does not touch it.
 
+10) Records the decision of the clinician about each recommendation in a table of its own (`oversight_records`), because the events themselves are write-once. A decision points to its event, is signed with the same HMAC key (over all of its fields, as json), is write-once in the database, and is kept for `RETENTION_DAYS` counted from the moment it was made; the purge command then deletes it and writes it to the purge log like an event. The event is not changed by a decision, so it still verifies. `human_verifier_id` is what the caller says: there is no authentication yet, so the identity of the clinician is self-asserted.
+
 | Route | Answer |
 |---|---|
 | `POST /events` | `201` with the stored event, including its `signature` |
@@ -76,6 +78,10 @@ Chain of events:
 | `GET /events/{event_id}/verify` | `200` with `{"event_id": ..., "signature_valid": true or false}`, `404` if the id is unknown |
 | `GET /events?limit=100&offset=0` | `200` with one page of events, newest first. Optional filters: `model_name`, `model_version`, `from_time` (included), `to_time` (not included), `min_confidence`, `max_confidence`; they are applied before the page is cut. `422` if a time or number is invalid, or if the range ends before it starts |
 | `POST /metadata/model` | `201` with what the manufacturer states about a version of a model: `model_name`, `model_version`, `intended_purpose` (required), `accuracy_benchmark` and `robustness_score` (0 to 1, optional), `limitations`, `foreseeable_risks`, `change_note`. `409` if that version is already registered, `422` if something required is missing or a number is out of range |
+| `POST /oversight/override` | `201` with the decision of a clinician about the recommendation of an event (AI Act Article 14(4)(d), GDPR Article 22): `event_id`, `human_verifier_id`, `override_flag` (true: overridden, false: accepted) and `override_justification`, which is required when `override_flag` is true. The backend adds `record_id`, `verified_at` (it can not be backdated), `signature` and `retention_expires_at`. `404` if the event is unknown, `422` if the clinician is missing or an override has no justification |
+| `GET /oversight/override/{event_id}` | `200` with every decision about the event, oldest first (an event can have several, none replaces another), `404` if the event is unknown |
+| `GET /oversight/clinician/{human_verifier_id}` | `200` with the decisions of one clinician, newest first, paged with `limit` and `offset` |
+| `GET /oversight/record/{record_id}/verify` | `200` with `{"record_id": ..., "signature_valid": true or false}`, `404` if the id is unknown |
 | `GET /metadata/model/{model_name}` | `200` with the version that was registered last (AI Act Article 13(3)(b)), `404` if the model is unknown |
 | `GET /metadata/model/{model_name}/{model_version}` | `200` with one version, `404` if unknown |
 | `GET /metadata/model/{model_name}/changelog` | `200` with the versions of the model, newest first, each with `registered_at` and its `change_note` (AI Act Article 13(3)(c)) |
@@ -95,6 +101,7 @@ The events are kept until `retention_expires_at`. After that the purge command d
 python -m compliance_backend.purge --dry-run      # only counts the events that are past their retention
 python -m compliance_backend.purge                # deletes them
 ```
+The same command also deletes the oversight records whose retention period is over (their line in the purge log has `"table": "oversight_records"`).
 It is meant to be started by a timer (cron or a systemd timer) and is not an endpoint of the API on purpose, as the API has no authentication. Every run that deletes events first adds a line to the purge log (`purge_log.jsonl`, or the file in `PURGE_LOG`) with the time, the number of deleted events and the oldest and newest of them, so events are never deleted without a trace. SQLite does not shrink its file after deleting, it reuses the freed space.
 
 Note: a database created before `retention_expires_at`, `status`, `error_message` or `preprocessing` existed has to be recreated, the table is not migrated. The `model_metadata` table is new and is created when the backend starts.
