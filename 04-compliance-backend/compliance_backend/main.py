@@ -10,11 +10,14 @@ from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .schemas.verify_response import VerifyResponse
-from .signing import sign, verify
+from .signing import get_signing_key, sign, verify
 from .write_once import install_rules
 
 # force minimum retention of 6 months as per EU AI ACT Article 06
 retention_days()
+
+# the backend does not start without a signing key, otherwise it would store events it can not sign
+get_signing_key()
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:

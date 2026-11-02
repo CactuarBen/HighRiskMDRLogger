@@ -4,9 +4,13 @@ import os
 from datetime import UTC, datetime
 
 
-# reads form env var SIGNING_KEY
-def get_signing_key():
-    return os.environ.get("SIGNING_KEY", "dev-secret")
+# reads the env var SIGNING_KEY. there is no default on purpose: a key that everyone knows (from the source code)
+# would make every signature forgeable, so without a key nothing is signed and the backend does not start
+def get_signing_key() -> str:
+    key = os.environ.get("SIGNING_KEY", "")
+    if not key.strip():
+        raise RuntimeError("SIGNING_KEY is not set: the backend signs every event with it, set it to a secret value")
+    return key
 
 
 # turns a datetime into text in one fixed format

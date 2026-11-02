@@ -43,7 +43,7 @@ def test_a_value_that_is_not_a_whole_number_is_refused(monkeypatch: pytest.Monke
 
 # the backend is started in a process of its own, the way uvicorn starts it: it imports the application
 def start_backend(tmp_path: Path, days: str) -> subprocess.CompletedProcess[str]:
-    environment = {**os.environ, "RETENTION_DAYS": days}
+    environment = {**os.environ, "RETENTION_DAYS": days, "SIGNING_KEY": "test-key"}
     return subprocess.run(
         [sys.executable, "-c", "import compliance_backend.main"],
         cwd=tmp_path, env=environment, capture_output=True, text=True, check=False,

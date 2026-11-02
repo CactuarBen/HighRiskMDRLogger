@@ -56,7 +56,7 @@ It is a FastAPI service that gets the events from the forwarder, signs them, sto
 Chain of events:
 1) Receives events through `POST /events` accepts the JSON the SDK wrote to the queue.
 2) Ignores duplicates by checking `event_id`,so that the forwarder can resend an event after a timeout or a crash.
-3) Signs each new event with HMAC-SHA256 signature over `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash`, computed with a secret key stored at `SIGNING_KEY` env var. Without the key nobody can produce a matching signature, so a stored row that was changed no longer matches its signature.
+3) Signs each new event with HMAC-SHA256 signature over `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash`, computed with a secret key stored at `SIGNING_KEY` env var (required, there is no default). Without the key nobody can produce a matching signature, so a stored row that was changed no longer matches its signature.
 4) Persists the event into a relational db. One row per event in the `audit_logs` table (SQLite, file `audit.db`). The row also gets `retention_expires_at`: the moment the backend received the event plus `RETENTION_DAYS` (default 180 days, the six-month minimum of AI Act articles 19 and 26; a value below 180, or one that is not a whole number, is refused and the backend does not start). It is counted from the moment of receipt and not from the event timestamp, because that comes from the clock of the device, which can be wrong.
 5) Makes it possible to retrieve a specific id by eventId as well as allow filtering by model name, model version, time range and confidence range.
 6) Lets an auditor check a stored event with `GET /events/{event_id}/verify`: the backend signs the stored values again and says whether the result matches the stored signature.
@@ -74,6 +74,7 @@ Run it from the folder where `audit.db` should live:
 ```bash
 SIGNING_KEY=<your secret> uvicorn compliance_backend.main:app --port 8000
 ```
+`SIGNING_KEY` is required: there is no default key, because a default that is readable in the source code would make every signature forgeable. Without it (or with a blank value) the backend refuses to start, before it touches the database.
 
 ### Checking a signature
 `GET /events/{event_id}/verify` signs the stored `event_id`, `timestamp`, `model_name`, `model_version` and `input_data_hash` again with the key in `SIGNING_KEY` and compares the result with the stored signature. An event with a changed value in one of those five fields, with no signature, or with a signature made with another key answers `signature_valid: false`.
