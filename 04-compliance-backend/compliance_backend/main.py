@@ -9,11 +9,13 @@ from .database import Base, engine, get_db
 from .model_metadata import router as model_metadata_router
 from .oversight import OversightRecord
 from .oversight import router as oversight_router
+from .stats import router as stats_router
 from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .schemas.verify_response import VerifyResponse
 from .signing import get_signing_key, sign, verify
+from .timeutil import to_database_time
 from .write_once import install_rules
 
 # force minimum retention of 6 months as per EU AI ACT Article 06
@@ -33,6 +35,7 @@ EVENT_NOT_FOUND = "Event not found, make sure the event id is correct"
 app = FastAPI(title="Compliance Backend")
 app.include_router(model_metadata_router)
 app.include_router(oversight_router)
+app.include_router(stats_router)
 
 
 # incoming POST request that tells backend to create, then sign, then persist a record into db
@@ -90,12 +93,6 @@ def verify_event(event_id: str, db: DbSession) -> VerifyResponse:
                              audit_log.input_data_hash,
                              audit_log.signature)
     return VerifyResponse(event_id=audit_log.event_id, signature_valid=signature_valid)
-
-
-def to_database_time(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value
-    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 # incoming GET request that requests to show the persisted events, newest first, one page at a time
