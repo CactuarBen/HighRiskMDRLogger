@@ -80,7 +80,6 @@ def test_an_event_with_a_data_controller_still_verifies(client: TestClient) -> N
     assert client.get("/events/event-1/verify").json()["signature_valid"] is True
 
 
-# the limit, stated by a test so it can not be forgotten: the signature covers five fields and the data controller
 def remove_write_once_rules(db: Session) -> None:
     from compliance_backend.write_once import DELETE_TRIGGER, NO_UPDATE_TRIGGER
     from sqlalchemy import text
@@ -89,8 +88,8 @@ def remove_write_once_rules(db: Session) -> None:
     db.execute(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))
 
 
-# this test has to change
-def test_a_change_to_the_data_controller_is_not_detected_yet(
+# the data controller is signed too: whoever is made responsible for the data afterwards, it shows
+def test_a_change_to_the_data_controller_is_detected(
     client: TestClient, session_factory: "sessionmaker[Session]"
 ) -> None:
     from compliance_backend.audit_log import AuditLog
@@ -101,4 +100,4 @@ def test_a_change_to_the_data_controller_is_not_detected_yet(
         db.query(AuditLog).filter(AuditLog.event_id == "event-1").update({"data_controller_id": "someone-else"})
         db.commit()
 
-    assert client.get("/events/event-1/verify").json()["signature_valid"] is True
+    assert client.get("/events/event-1/verify").json()["signature_valid"] is False

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -14,7 +14,7 @@ from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
 from .schemas.verify_response import VerifyResponse
-from .signing import get_signing_key, sign, verify
+from .signing import get_signing_key, sign_event, verify_event_signature
 from .timeutil import to_database_time
 from .write_once import install_rules
 
@@ -47,11 +47,6 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
     if existing is not None:
         return existing
 
-    signature = sign(event.event_id,
-                     event.timestamp,
-                     event.system.model_name,
-                     event.system.model_version,
-                     event.clinical_session.input_data_hash)
     audit_log = AuditLog(event_id=event.event_id,
                          timestamp=event.timestamp,
                          model_name=event.system.model_name,
@@ -63,9 +58,11 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
                          preprocessing=[step.model_dump() for step in event.clinical_session.preprocessing],
                          status=event.clinical_session.inference_result.status,
                          error_message=event.clinical_session.inference_result.error_message,
-                         signature=signature,
+                         signature=None,
                          data_controller_id=event.data_controller_id,
                          retention_expires_at=expiry_from_now())
+    # the signature covers every field above, so it is made when the row is complete
+    audit_log.signature = sign_event(audit_log)
     db.add(audit_log)
     db.commit()
     db.refresh(audit_log)
@@ -86,13 +83,7 @@ def verify_event(event_id: str, db: DbSession) -> VerifyResponse:
     audit_log = db.get(AuditLog, event_id)
     if audit_log is None:
         raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
-    signature_valid = verify(audit_log.event_id,
-                             audit_log.timestamp,
-                             audit_log.model_name,
-                             audit_log.model_version,
-                             audit_log.input_data_hash,
-                             audit_log.signature)
-    return VerifyResponse(event_id=audit_log.event_id, signature_valid=signature_valid)
+    return VerifyResponse(event_id=audit_log.event_id, signature_valid=verify_event_signature(audit_log))
 
 
 # incoming GET request that requests to show the persisted events, newest first, one page at a time

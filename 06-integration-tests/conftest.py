@@ -3,7 +3,6 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -114,9 +113,8 @@ def forward(client: TestClient) -> Callable[[Path], list[int]]:
 @pytest.fixture
 def recompute_signature() -> Callable[["AuditLog"], str]:
     def recompute(row: "AuditLog") -> str:
-        from compliance_backend.signing import sign
+        from compliance_backend.signing import sign_event
 
-        timestamp = row.timestamp.replace(tzinfo=timezone.utc)
-        return sign(row.event_id, timestamp, row.model_name, row.model_version, row.input_data_hash)
+        return sign_event(row)
 
     return recompute

@@ -51,13 +51,21 @@ def test_an_untouched_event_verifies(client: TestClient) -> None:
     assert response.json() == {"event_id": "event-1", "signature_valid": True}
 
 
-# the signature covers these five fields: if any of them is changed after the event was stored, it must show
+# the signature covers every stored field: if any of them is changed after the event was stored, it must show
 @pytest.mark.parametrize("field, new_value", [
     ("model_name", "another-model"),
     ("model_version", "9.9"),
     ("input_data_hash", "sha256-of-another-scan"),
     ("timestamp", datetime(2026, 10, 29, 10, 1)),
     ("event_id", "event-1-renamed"),
+    ("prediction", {"label": "healthy"}),
+    ("confidence", 0.1),
+    ("execution_time_ms", 999.0),
+    ("status", "failed"),
+    ("error_message", "something that was not there"),
+    ("preprocessing", [{"name": "Resize", "parameters": {}}]),
+    ("data_controller_id", "someone-else"),
+    ("retention_expires_at", datetime(2026, 11, 1)),
 ])
 def test_a_change_to_a_signed_field_is_detected(
     client: TestClient, session_factory: "sessionmaker[Session]", field: str, new_value: Any
@@ -72,19 +80,40 @@ def test_a_change_to_a_signed_field_is_detected(
     assert response.json()["signature_valid"] is False
 
 
-# the limit of the signature, stated by a test so it can not be forgotten: it covers five fields, not the whole row.
-# a changed prediction, confidence or execution time still verifies. if the signature is ever extended to cover
-# them, this test has to change
-@pytest.mark.parametrize("field, new_value", [
-    ("prediction", {"label": "healthy"}),
-    ("confidence", 0.1),
-    ("execution_time_ms", 999.0),
-])
-def test_a_change_to_a_field_outside_the_signature_is_not_detected_yet(
-    client: TestClient, session_factory: "sessionmaker[Session]", field: str, new_value: Any
+# a change inside the prediction is a change of the prediction, however deep it is
+def test_a_change_deep_inside_the_prediction_is_detected(
+    client: TestClient, session_factory: "sessionmaker[Session]"
 ) -> None:
-    client.post("/events", json=make_event())
-    change_row(session_factory, "event-1", **{field: new_value})
+    event = make_event()
+    event["clinical_session"]["inference_result"]["prediction"] = {"scores": [0.1, 0.9], "nested": {"label": "tumor"}}
+    client.post("/events", json=event)
+    assert client.get("/events/event-1/verify").json()["signature_valid"] is True
+
+    change_row(session_factory, "event-1", prediction={"scores": [0.1, 0.9], "nested": {"label": "healthy"}})
+
+    assert client.get("/events/event-1/verify").json()["signature_valid"] is False
+
+
+# every kind of event verifies when it is untouched: with and without confidence, a failed one, one with steps
+@pytest.mark.parametrize("changes", [
+    {"confidence": None},
+    {"status": "failed", "error_message": "ValueError: boom", "prediction": {}, "confidence": None},
+])
+def test_untouched_events_of_every_kind_verify(client: TestClient, changes: dict[str, Any]) -> None:
+    event = make_event()
+    event["clinical_session"]["inference_result"].update(changes)
+    event["clinical_session"]["preprocessing"] = [{"name": "Resize", "parameters": {"spatial_size": [96, 96]}}]
+    client.post("/events", json=event)
+
+    assert client.get("/events/event-1/verify").json()["signature_valid"] is True
+
+
+def test_a_prediction_with_unusual_characters_and_numbers_verifies(client: TestClient) -> None:
+    event = make_event()
+    event["clinical_session"]["inference_result"]["prediction"] = {
+        "label": "Tumör | “quoted”", "score": 0.1 + 0.2, "big": 10**15, "list": [1, 2.5, None, True],
+    }
+    client.post("/events", json=event)
 
     assert client.get("/events/event-1/verify").json()["signature_valid"] is True
 
@@ -101,12 +130,9 @@ def test_an_event_without_a_signature_does_not_verify(
 def test_a_signature_made_with_another_key_does_not_verify(
     client: TestClient, session_factory: "sessionmaker[Session]"
 ) -> None:
-    from compliance_backend.signing import sign
-
     client.post("/events", json=make_event())
     foreign_signature = "0" * 64  # someone who does not know the key can only guess
     change_row(session_factory, "event-1", signature=foreign_signature)
-    assert sign("a", datetime(2026, 1, 1, tzinfo=UTC), "m", "1", "h") != foreign_signature
 
     assert client.get("/events/event-1/verify").json()["signature_valid"] is False
 
@@ -138,20 +164,54 @@ def test_posting_the_same_event_again_does_not_change_the_result(client: TestCli
 
 
 # the function behind the route
+def make_row(timestamp: datetime) -> Any:
+    from compliance_backend.audit_log import AuditLog
+
+    return AuditLog(
+        event_id="event-1", timestamp=timestamp, model_name="demo-model", model_version="1.0",
+        input_data_hash="sha256-abc", prediction={"label": "tumor"}, confidence=0.9, execution_time_ms=1.5,
+        status="success", error_message=None, preprocessing=[], data_controller_id="demo-hospital",
+        retention_expires_at=datetime(2027, 4, 27, 10, 0, tzinfo=UTC),
+    )
+
+
 def test_verify_accepts_the_timestamp_as_the_database_returns_it_without_a_timezone() -> None:
-    from compliance_backend.signing import sign, verify
+    from compliance_backend.signing import sign_event, verify_event_signature
 
     aware = datetime(2026, 10, 29, 10, 0, tzinfo=UTC)
-    signature = sign("event-1", aware, "demo-model", "1.0", "sha256-abc")
+    row = make_row(aware)
+    row.signature = sign_event(row)
 
-    assert verify("event-1", aware, "demo-model", "1.0", "sha256-abc", signature)
-    assert verify("event-1", aware.replace(tzinfo=None), "demo-model", "1.0", "sha256-abc", signature)
-    assert not verify("event-1", aware + timedelta(seconds=1), "demo-model", "1.0", "sha256-abc", signature)
+    assert verify_event_signature(row)
+    assert verify_event_signature(make_row_like(row, timestamp=aware.replace(tzinfo=None)))
+    assert not verify_event_signature(make_row_like(row, timestamp=aware + timedelta(seconds=1)))
+
+
+def make_row_like(row: Any, **changes: Any) -> Any:
+    copy = make_row(row.timestamp)
+    copy.signature = row.signature
+    for name, value in changes.items():
+        setattr(copy, name, value)
+    return copy
 
 
 @pytest.mark.parametrize("signature", [None, "", "not-a-signature", "0" * 64])
 def test_verify_rejects_a_missing_or_wrong_signature(signature: str | None) -> None:
-    from compliance_backend.signing import verify
+    from compliance_backend.signing import verify_event_signature
+
+    row = make_row(datetime(2026, 10, 29, 10, 0, tzinfo=UTC))
+    row.signature = signature
+
+    assert not verify_event_signature(row)
+
+
+# the signature does not depend on the order of the keys inside the prediction, only on what they hold
+def test_the_order_of_the_keys_in_the_prediction_does_not_matter() -> None:
+    from compliance_backend.signing import sign_event
 
     moment = datetime(2026, 10, 29, 10, 0, tzinfo=UTC)
-    assert not verify("event-1", moment, "demo-model", "1.0", "sha256-abc", signature)
+    first, second = make_row(moment), make_row(moment)
+    first.prediction = {"a": 1, "b": 2}
+    second.prediction = {"b": 2, "a": 1}
+
+    assert sign_event(first) == sign_event(second)

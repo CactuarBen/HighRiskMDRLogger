@@ -10,9 +10,8 @@ if TYPE_CHECKING:
 
 
 def recompute_signature(row: "AuditLog") -> str:
-    from compliance_backend.signing import sign
-    timestamp = row.timestamp.replace(tzinfo=UTC)
-    return sign(row.event_id, timestamp, row.model_name, row.model_version, row.input_data_hash)
+    from compliance_backend.signing import sign_event
+    return sign_event(row)
 
 
 # an SDK event forwarded from the queue

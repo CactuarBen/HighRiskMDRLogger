@@ -1,44 +1,43 @@
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-MOMENT = datetime(2026, 10, 29, 10, 0, tzinfo=UTC)
+VALUES = ["event-1", "2026-10-29T10:00:00.000000Z", "demo-model", "1.0", "sha256-abc"]
 
 
 @pytest.mark.parametrize("value", ["", " ", "   "])
 def test_an_empty_key_is_refused(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    from compliance_backend.signing import sign
+    from compliance_backend.signing import sign_values
 
     monkeypatch.setenv("SIGNING_KEY", value)
 
     with pytest.raises(RuntimeError, match="SIGNING_KEY is not set"):
-        sign("event-1", MOMENT, "demo-model", "1.0", "sha256-abc")
+        sign_values(VALUES)
 
 
 # there is no fallback key, a signature made with a default that everyone can read would prove nothing
 def test_a_missing_key_is_refused_and_there_is_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    from compliance_backend.signing import sign, verify
+    from compliance_backend.signing import sign_values, verify_values
 
     monkeypatch.delenv("SIGNING_KEY", raising=False)
 
     with pytest.raises(RuntimeError, match="SIGNING_KEY is not set"):
-        sign("event-1", MOMENT, "demo-model", "1.0", "sha256-abc")
+        sign_values(VALUES)
     with pytest.raises(RuntimeError, match="SIGNING_KEY is not set"):
-        verify("event-1", MOMENT, "demo-model", "1.0", "sha256-abc", "0" * 64)
+        verify_values(VALUES, "0" * 64)
 
 
 def test_a_signature_is_not_made_with_the_old_default_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    from compliance_backend.signing import sign
+    from compliance_backend.signing import sign_values
 
     monkeypatch.setenv("SIGNING_KEY", "dev-secret")
-    with_old_default = sign("event-1", MOMENT, "demo-model", "1.0", "sha256-abc")
+    with_old_default = sign_values(VALUES)
     monkeypatch.setenv("SIGNING_KEY", "a-real-secret")
 
-    assert sign("event-1", MOMENT, "demo-model", "1.0", "sha256-abc") != with_old_default
+    assert sign_values(VALUES) != with_old_default
 
 
 # the backend is started in a process of its own, the way uvicorn starts it
