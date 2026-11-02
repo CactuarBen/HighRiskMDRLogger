@@ -1,18 +1,12 @@
-import hashlib
 import logging
 import time
 from typing import Any
 
 from compliance_logging_sdk.core import ComplianceLogger
-from compliance_logging_sdk.model.clinical_session import ClinicalSession
-from compliance_logging_sdk.model.compliance_object import ComplianceObject
 from compliance_logging_sdk.model.inference_result import InferenceResult
-from compliance_logging_sdk.model.system_metadata import SystemMetadata
+from compliance_logging_sdk.tracing import build_event, failed_result, fingerprint
 
 logger = logging.getLogger(__name__)
-
-# the message of an exception can be long, only the start of it goes into the audit event
-MAX_ERROR_LENGTH = 500
 
 # bridge between the AI application and the compliance SDK
 class ComplianceAdapter:
@@ -31,7 +25,7 @@ class ComplianceAdapter:
     # computes a SHA-256 fingerprint of the input
     def start(self, input_bytes: bytes) -> None:
         self.start_time = time.perf_counter()
-        self.input_hash = "sha256-" + hashlib.sha256(input_bytes).hexdigest()
+        self.input_hash = fingerprint(input_bytes)
 
     def finish(self, prediction: dict[str, Any], confidence: float | None) -> str:
         if self.start_time is None or self.input_hash is None:
@@ -48,20 +42,7 @@ class ComplianceAdapter:
 
     # writes the event of one inference (a successful or a failed one) and forgets the state of start()
     def log(self, input_hash: str, result: InferenceResult) -> str:
-        session = ClinicalSession(
-            input_data_hash=input_hash,
-            inference_result=result,
-        )
-        system = SystemMetadata(
-            model_name=self.model_name,
-            model_version=self.model_version,
-        )
-        event = ComplianceObject(
-            system=system,
-            clinical_session=session,
-            data_controller_id=self.data_controller_id,
-        )
-
+        event = build_event(self.model_name, self.model_version, self.data_controller_id, input_hash, result)
         self.logger.write_event(event)
         self.start_time = None
         self.input_hash = None
@@ -74,11 +55,4 @@ class ComplianceAdapter:
         if self.start_time is None or self.input_hash is None:
             return None
         elapsed_ms = (time.perf_counter() - self.start_time) * 1000
-        message = f"{type(exception).__name__}: {exception}"
-        return self.log(self.input_hash, InferenceResult(
-            prediction={},
-            confidence=None,
-            execution_time_ms=elapsed_ms,
-            status="failed",
-            error_message=message[:MAX_ERROR_LENGTH],
-        ))
+        return self.log(self.input_hash, failed_result(exception, elapsed_ms))

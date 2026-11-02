@@ -15,6 +15,18 @@ The interceptor SDK, which contains the ComplianceLogger and a @trace decorator,
 The queue is a folder with one file per run of the application. When the logger starts it creates `queue_<start time>.jsonl.open` (the start time is unix time), and when the run ends it renames the file to `queue_<start time>.jsonl` (sealed): through `ComplianceLogger.close()`, or automatically when the process ends normally. 
 A killed process (crash, power loss) cannot seal its file, so the next start of the logger seals it before it creates its own (TODO: implement a notification system to let the user know about corrupted jsonl file). A sealed file is never written to again, so the queue can be cleaned up instead of growing forever. The start time in each name is always later than that of every file already in the folder, so the files sort in the order of the runs even if the clock of the device was set back. There is one writer per queue folder. A run that never ends keeps writing into one file, which grows until the application is restarted. Automated tests were created to perform static-analysis test scans the files for any existing import statements dealing with connectivity and then fails to build if it detects any.
 
+### The `@trace` decorator
+`@trace(logger, model_name, model_version, data_controller_id)` records every call of a function as an event, without a change of the function. The function takes the input as `bytes` (first argument) and returns `(prediction, confidence)`:
+```python
+from compliance_logging_sdk.core import ComplianceLogger
+from compliance_logging_sdk.tracing import trace
+
+@trace(ComplianceLogger("queue"), "demo-model", "1.0", "hospital-demo")
+def predict(image: bytes) -> tuple[dict, float]:
+    ...
+```
+An exception of the function is written as a failed event and raised again. A failure of the logging itself (for example a full disk) never reaches the application: it goes to Python's log and the function returns its result as usual. The adapter (`start()` / `finish()` / `error()`) does the same without a decorator, for applications where the inference is not one function call.
+
 ### Sample lines in a file of the queue, written by ComplianceLogger.write_event:
 ```json
 {"event_id":"131a2c6d-e9b3-4e1f-933b-70d36eb2a2f3","timestamp":"2026-10-29T00:41:23.391853Z","system":{"model_name":"demo-model","model_version":"1.0"},"clinical_session":{"input_data_hash":"sha256-2277f3ddd80c30d9a85a324facb482ab3c54062a30ebcf7956c4dc57670b82b2","inference_result":{"prediction":{"label":"healthy"},"confidence":0.79,"execution_time_ms":0.02968098851852119}},"data_controller_id":"hospital-demo"}
