@@ -10,6 +10,8 @@ It is created with `ComplianceAdapter(queue_dir, model_name, model_version, data
 
 `adapter.start(input_bytes, preprocessing=[{"name": "Resize", "parameters": {...}}, ...])` records the transforms that were applied to the input before the model saw it (AI Act Annex IV point 2(d)), in the order they ran in. The same list can be given to `@trace(..., preprocessing=[...])`. The steps are stored with the event (`preprocessing`, an empty list if none were given).
 
+`ComplianceAdapter(..., prediction_keys={"label"})` (and `@trace(..., prediction_keys=[...])`) limits which top-level keys of the prediction are stored, so that nothing else (for example free text that names a patient) ever reaches the queue and the backend (GDPR Article 25(2), data minimisation of the output). It is off by default: without it the whole prediction is stored. The application still gets the whole prediction, only the audit event is reduced.
+
 A failed inference is an event too (AI Act Article 12(1)): `adapter.error(exception)` writes an event with `status: failed`, the fingerprint of the input, the time it took and an `error_message` (`ExceptionType: message`, cut after 500 characters). It has no prediction and no confidence. It returns the id of that event, or `None` if `start()` was not called, because then there is no input to log. A successful event has `status: success`.
 
 ## Compliance Logging SDK (02-compliance-logging-sdk)

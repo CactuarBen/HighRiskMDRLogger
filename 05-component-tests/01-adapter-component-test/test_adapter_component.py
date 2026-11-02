@@ -313,3 +313,53 @@ def test_a_step_without_a_name_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError):
         adapter.start(b"scan", preprocessing=[{"parameters": {}}])
+
+
+# GDPR Article 25(2): only what is needed is stored, here the keys of the prediction that were allowed
+def test_only_the_allowed_prediction_keys_are_stored(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital", prediction_keys={"label"})
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "tumor", "patient_name": "Jane Doe", "report": "free text"}, 0.9)
+
+    line = read_lines(queue_dir)[0]
+    assert json.loads(line)["clinical_session"]["inference_result"]["prediction"] == {"label": "tumor"}
+    assert "Jane Doe" not in line
+    assert "free text" not in line
+
+
+def test_without_a_list_the_whole_prediction_is_stored(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "tumor", "score": 3}, 0.9)
+
+    result = read_events(queue_dir)[0]["clinical_session"]["inference_result"]
+    assert result["prediction"] == {"label": "tumor", "score": 3}
+
+
+# an empty list stores no prediction at all, the event still says that an inference happened
+def test_an_empty_list_stores_no_prediction_but_still_the_event(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital", prediction_keys=set())
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "tumor"}, 0.9)
+
+    result = read_events(queue_dir)[0]["clinical_session"]["inference_result"]
+    assert result["prediction"] == {}
+    assert result["confidence"] == 0.9
+
+
+def test_an_allowed_key_that_the_model_did_not_return_is_simply_absent(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(
+        str(queue_dir), "demo-model", "1.0", "demo-hospital", prediction_keys={"label", "score"}
+    )
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "tumor"}, 0.9)
+
+    assert read_events(queue_dir)[0]["clinical_session"]["inference_result"]["prediction"] == {"label": "tumor"}
