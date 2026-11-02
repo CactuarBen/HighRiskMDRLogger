@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import Base, engine, get_db
+from .model_metadata import router as model_metadata_router
 from .retention import expiry_from_now, retention_days
 from .schemas.event_request import EventRequest
 from .schemas.event_response import EventResponse
@@ -28,6 +29,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 EVENT_NOT_FOUND = "Event not found, make sure the event id is correct"
 
 app = FastAPI(title="Compliance Backend")
+app.include_router(model_metadata_router)
 
 
 # incoming POST request that tells backend to create, then sign, then persist a record into db

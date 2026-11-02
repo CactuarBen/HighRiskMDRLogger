@@ -67,12 +67,18 @@ Chain of events:
 7) Refuses (`422`) an event without a `data_controller_id`, so every stored row says who is responsible for the data. The field is not part of the signature, so changing it afterwards is not detected by the verify route. A database created before this field existed has to be recreated (delete `audit.db`), and queue lines written before it existed are refused by the backend and end up in the forwarder dead letter file.
 8) Keeps stored events write-once in the database itself: SQLite triggers refuse every `UPDATE` of `audit_logs`, and refuse every `DELETE` except one made by the purge command (`compliance_backend/write_once.py`), and then only for events whose retention period is over.
 
+9) Registers the metadata of the model versions (`model_metadata` table): what the model is for, its validated performance, its limitations and what changed in each version, so that a deployer can see them and the history of versions (AI Act Article 13(3)). A registered version is write-once as well: the database refuses to change or delete it (a change is a new version), and the purge does not touch it.
+
 | Route | Answer |
 |---|---|
 | `POST /events` | `201` with the stored event, including its `signature` |
 | `GET /events/{event_id}` | `200` with the event, `404` if the id is unknown |
 | `GET /events/{event_id}/verify` | `200` with `{"event_id": ..., "signature_valid": true or false}`, `404` if the id is unknown |
 | `GET /events?limit=100&offset=0` | `200` with one page of events, newest first. Optional filters: `model_name`, `model_version`, `from_time` (included), `to_time` (not included), `min_confidence`, `max_confidence`; they are applied before the page is cut. `422` if a time or number is invalid, or if the range ends before it starts |
+| `POST /metadata/model` | `201` with what the manufacturer states about a version of a model: `model_name`, `model_version`, `intended_purpose` (required), `accuracy_benchmark` and `robustness_score` (0 to 1, optional), `limitations`, `foreseeable_risks`, `change_note`. `409` if that version is already registered, `422` if something required is missing or a number is out of range |
+| `GET /metadata/model/{model_name}` | `200` with the version that was registered last (AI Act Article 13(3)(b)), `404` if the model is unknown |
+| `GET /metadata/model/{model_name}/{model_version}` | `200` with one version, `404` if unknown |
+| `GET /metadata/model/{model_name}/changelog` | `200` with the versions of the model, newest first, each with `registered_at` and its `change_note` (AI Act Article 13(3)(c)) |
 
 Run it from the folder where `audit.db` should live:
 ```bash
@@ -91,4 +97,4 @@ python -m compliance_backend.purge                # deletes them
 ```
 It is meant to be started by a timer (cron or a systemd timer) and is not an endpoint of the API on purpose, as the API has no authentication. Every run that deletes events first adds a line to the purge log (`purge_log.jsonl`, or the file in `PURGE_LOG`) with the time, the number of deleted events and the oldest and newest of them, so events are never deleted without a trace. SQLite does not shrink its file after deleting, it reuses the freed space.
 
-Note: a database created before `retention_expires_at`, `status`, `error_message` or `preprocessing` existed has to be recreated, the table is not migrated.
+Note: a database created before `retention_expires_at`, `status`, `error_message` or `preprocessing` existed has to be recreated, the table is not migrated. The `model_metadata` table is new and is created when the backend starts.

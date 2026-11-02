@@ -10,6 +10,8 @@ from sqlalchemy.engine import Connection, Engine
 
 NO_UPDATE_TRIGGER = "audit_logs_no_update"
 DELETE_TRIGGER = "audit_logs_delete_only_by_purge"
+METADATA_NO_UPDATE_TRIGGER = "model_metadata_no_update"
+METADATA_NO_DELETE_TRIGGER = "model_metadata_no_delete"
 
 RULES = (
     f"""
@@ -28,6 +30,27 @@ RULES = (
     END
     """,
 )
+
+# registered model metadata is never changed and never deleted, a new version is a new row. the purge does not touch it
+METADATA_RULES = (
+    f"""
+    CREATE TRIGGER IF NOT EXISTS {METADATA_NO_UPDATE_TRIGGER}
+    BEFORE UPDATE ON model_metadata
+    BEGIN
+        SELECT RAISE(ABORT, 'registered model metadata can not be changed, register a new version instead');
+    END
+    """,
+    f"""
+    CREATE TRIGGER IF NOT EXISTS {METADATA_NO_DELETE_TRIGGER}
+    BEFORE DELETE ON model_metadata
+    BEGIN
+        SELECT RAISE(ABORT, 'registered model metadata can not be deleted');
+    END
+    """,
+)
+
+# the rules of every table. a table that does not exist (yet) is skipped, install_rules runs again when it is created
+RULES_BY_TABLE = {"audit_logs": RULES, "model_metadata": METADATA_RULES}
 
 # the moment the running purge works with, None as long as no purge runs
 _purge_now: ContextVar[datetime | None] = ContextVar("purge_now", default=None)
@@ -59,5 +82,9 @@ def register_function(dbapi_connection: Any, _record: Any) -> None:
 def install_rules(connection: Connection) -> None:
     if connection.dialect.name != "sqlite":
         return
-    for statement in RULES:
-        connection.exec_driver_sql(statement)
+    for table, statements in RULES_BY_TABLE.items():
+        exists = connection.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,))
+        if exists.first() is None:
+            continue
+        for statement in statements:
+            connection.exec_driver_sql(statement)
