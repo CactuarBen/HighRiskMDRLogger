@@ -1,10 +1,12 @@
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from compliance_logging_sdk.core import ComplianceLogger
 from compliance_logging_sdk.model.inference_result import InferenceResult
-from compliance_logging_sdk.tracing import build_event, failed_result, fingerprint
+from compliance_logging_sdk.model.preprocessing_step import PreprocessingStep
+from compliance_logging_sdk.tracing import as_steps, build_event, failed_result, fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +23,14 @@ class ComplianceAdapter:
         self.data_controller_id = data_controller_id
         self.start_time: float | None = None
         self.input_hash: str | None = None
+        self.preprocessing: list[PreprocessingStep] = []
 
-    # computes a SHA-256 fingerprint of the input
-    def start(self, input_bytes: bytes) -> None:
+    # computes a SHA-256 fingerprint of the input. preprocessing lists the transforms that were applied to the input
+    # before the model saw it (in order), as PreprocessingStep or as dictionaries with a name and parameters
+    def start(
+        self, input_bytes: bytes, preprocessing: Sequence[PreprocessingStep | dict[str, Any]] | None = None
+    ) -> None:
+        self.preprocessing = as_steps(preprocessing)
         self.start_time = time.perf_counter()
         self.input_hash = fingerprint(input_bytes)
 
@@ -42,10 +49,13 @@ class ComplianceAdapter:
 
     # writes the event of one inference (a successful or a failed one) and forgets the state of start()
     def log(self, input_hash: str, result: InferenceResult) -> str:
-        event = build_event(self.model_name, self.model_version, self.data_controller_id, input_hash, result)
+        event = build_event(
+            self.model_name, self.model_version, self.data_controller_id, input_hash, result, self.preprocessing
+        )
         self.logger.write_event(event)
         self.start_time = None
         self.input_hash = None
+        self.preprocessing = []
         return event.event_id
 
     # a failed inference is an event too: it keeps the input fingerprint and the time it took, it has no prediction.

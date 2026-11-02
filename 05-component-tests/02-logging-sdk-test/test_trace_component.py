@@ -120,3 +120,22 @@ def test_a_failing_logger_does_not_hide_the_exception_of_the_function(tmp_path: 
 def test_an_empty_data_controller_is_refused(tmp_path: Path, value: str) -> None:
     with pytest.raises(ValueError, match="data_controller_id"):
         trace(ComplianceLogger(tmp_path / "queue"), "demo-model", "1.0", value)
+
+
+def test_the_preprocessing_steps_are_recorded_with_every_call(tmp_path: Path) -> None:
+    steps = [{"name": "Resize", "parameters": {"spatial_size": [96, 96, 96]}}]
+
+    @trace(ComplianceLogger(tmp_path / "queue"), "demo-model", "1.0", "demo-hospital", preprocessing=steps)
+    def predict(image: bytes) -> tuple[dict[str, Any], float]:  # pylint: disable=unused-argument
+        return {"label": "ok"}, 0.9
+
+    predict(b"scan")
+    predict(b"scan 2")
+
+    events = read_events(tmp_path / "queue")
+    assert [e["clinical_session"]["preprocessing"] for e in events] == [steps, steps]
+
+
+def test_a_step_without_a_name_is_refused_when_the_decorator_is_created(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        trace(ComplianceLogger(tmp_path / "queue"), "m", "1", "hospital", preprocessing=[{"parameters": {}}])

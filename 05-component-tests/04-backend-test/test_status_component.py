@@ -48,3 +48,32 @@ def test_an_unknown_status_is_refused(client: TestClient) -> None:
 
     assert response.status_code == 422
     assert client.get("/events").json() == []
+
+
+# AI Act Annex IV point 2(d): the preprocessing steps are stored with the event
+def test_the_preprocessing_steps_are_stored_and_returned_by_every_route(client: TestClient) -> None:
+    steps = [
+        {"name": "Resize", "parameters": {"spatial_size": [96, 96, 96]}},
+        {"name": "NormalizeIntensity", "parameters": {}},
+    ]
+    event = make_event()
+    event["clinical_session"]["preprocessing"] = steps
+
+    assert client.post("/events", json=event).status_code == 201
+
+    assert client.get("/events/event-1").json()["preprocessing"] == steps
+    assert client.get("/events").json()[0]["preprocessing"] == steps
+
+
+def test_an_event_without_preprocessing_is_stored_with_an_empty_list(client: TestClient) -> None:
+    client.post("/events", json=make_event())
+
+    assert client.get("/events/event-1").json()["preprocessing"] == []
+
+
+def test_a_step_without_a_name_is_refused(client: TestClient) -> None:
+    event = make_event()
+    event["clinical_session"]["preprocessing"] = [{"parameters": {}}]
+
+    assert client.post("/events", json=event).status_code == 422
+    assert client.get("/events").json() == []

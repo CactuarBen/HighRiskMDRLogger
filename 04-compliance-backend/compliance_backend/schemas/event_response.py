@@ -17,6 +17,7 @@ class EventResponse(BaseModel):
     prediction: dict[str, Any] | None
     confidence: float | None
     execution_time_ms: float
+    preprocessing: list[dict[str, Any]]
     status: str
     error_message: str | None
     signature: str | None

@@ -420,3 +420,18 @@ def remove_write_once_rules(db: Session) -> None:
 
     db.execute(text(f"DROP TRIGGER IF EXISTS {NO_UPDATE_TRIGGER}"))
     db.execute(text(f"DROP TRIGGER IF EXISTS {DELETE_TRIGGER}"))
+
+
+# the preprocessing steps survive the whole way: adapter, queue, forwarder, backend
+def test_the_preprocessing_steps_reach_the_backend(
+    tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
+) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    steps = [{"name": "Resize", "parameters": {"spatial_size": [96, 96, 96]}}]
+
+    adapter.start(b"scan", preprocessing=steps)
+    event_id = adapter.finish({"label": "healthy"}, 0.9)
+    assert forward(queue_dir) == [201]
+
+    assert client.get(f"/events/{event_id}").json()["preprocessing"] == steps

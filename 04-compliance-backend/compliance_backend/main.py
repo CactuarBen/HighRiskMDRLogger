@@ -52,6 +52,7 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
                          prediction=event.clinical_session.inference_result.prediction,
                          confidence=event.clinical_session.inference_result.confidence,
                          execution_time_ms=event.clinical_session.inference_result.execution_time_ms,
+                         preprocessing=[step.model_dump() for step in event.clinical_session.preprocessing],
                          status=event.clinical_session.inference_result.status,
                          error_message=event.clinical_session.inference_result.error_message,
                          signature=signature,

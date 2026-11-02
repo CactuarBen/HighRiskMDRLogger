@@ -8,6 +8,8 @@ The components should be exported into the project under question via little to 
 A dummy adapter for the existing projects, that would attach to the main application doing processing, and demonstrating the contract against a real framework.
 It is created with `ComplianceAdapter(queue_dir, model_name, model_version, data_controller_id)`. The `data_controller_id` names who is responsible for the data (for example the hospital) and goes into every event. An empty or blank value is refused when the adapter is created, so no event can be logged without it.
 
+`adapter.start(input_bytes, preprocessing=[{"name": "Resize", "parameters": {...}}, ...])` records the transforms that were applied to the input before the model saw it (AI Act Annex IV point 2(d)), in the order they ran in. The same list can be given to `@trace(..., preprocessing=[...])`. The steps are stored with the event (`preprocessing`, an empty list if none were given).
+
 A failed inference is an event too (AI Act Article 12(1)): `adapter.error(exception)` writes an event with `status: failed`, the fingerprint of the input, the time it took and an `error_message` (`ExceptionType: message`, cut after 500 characters). It has no prediction and no confidence. It returns the id of that event, or `None` if `start()` was not called, because then there is no input to log. A successful event has `status: success`.
 
 ## Compliance Logging SDK (02-compliance-logging-sdk)
@@ -87,4 +89,4 @@ python -m compliance_backend.purge                # deletes them
 ```
 It is meant to be started by a timer (cron or a systemd timer) and is not an endpoint of the API on purpose, as the API has no authentication. Every run that deletes events first adds a line to the purge log (`purge_log.jsonl`, or the file in `PURGE_LOG`) with the time, the number of deleted events and the oldest and newest of them, so events are never deleted without a trace. SQLite does not shrink its file after deleting, it reuses the freed space.
 
-Note: a database created before `retention_expires_at`, `status` or `error_message` existed has to be recreated, the table is not migrated.
+Note: a database created before `retention_expires_at`, `status`, `error_message` or `preprocessing` existed has to be recreated, the table is not migrated.

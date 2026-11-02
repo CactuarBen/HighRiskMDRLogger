@@ -257,3 +257,59 @@ def test_an_adapter_without_a_data_controller_is_refused_when_it_is_created(tmp_
         ComplianceAdapter(str(queue_dir), "demo-model", "1.0", value)
 
     assert not queue_dir.exists()  # it stopped before it created anything
+
+
+# AI Act Annex IV point 2(d): the transforms applied to the input before the model saw it
+RESIZE = {"name": "Resize", "parameters": {"spatial_size": [96, 96, 96]}}
+NORMALIZE = {"name": "NormalizeIntensity", "parameters": {}}
+
+
+def test_the_preprocessing_steps_are_written_to_the_event_in_order(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    adapter.start(b"scan", preprocessing=[RESIZE, NORMALIZE])
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    assert read_events(queue_dir)[0]["clinical_session"]["preprocessing"] == [RESIZE, NORMALIZE]
+
+
+def test_an_event_without_preprocessing_has_an_empty_list(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    adapter.start(b"scan")
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    assert read_events(queue_dir)[0]["clinical_session"]["preprocessing"] == []
+
+
+# the steps of one inference must not leak into the next one
+def test_the_steps_of_one_inference_are_not_carried_into_the_next(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    adapter.start(b"scan 1", preprocessing=[RESIZE])
+    adapter.finish({"label": "healthy"}, 0.9)
+    adapter.start(b"scan 2")
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    steps = [e["clinical_session"]["preprocessing"] for e in read_events(queue_dir)]
+    assert steps == [[RESIZE], []]
+
+
+def test_a_failed_event_keeps_the_preprocessing_steps(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    adapter.start(b"scan", preprocessing=[RESIZE])
+    adapter.error(ValueError("model crashed"))
+
+    assert read_events(queue_dir)[0]["clinical_session"]["preprocessing"] == [RESIZE]
+
+
+def test_a_step_without_a_name_is_refused(tmp_path: Path) -> None:
+    adapter = ComplianceAdapter(str(tmp_path / "queue"), "demo-model", "1.0", "demo-hospital")
+
+    with pytest.raises(ValueError):
+        adapter.start(b"scan", preprocessing=[{"parameters": {}}])

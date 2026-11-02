@@ -27,6 +27,8 @@ class AuditLog(Base):
     execution_time_ms: Mapped[float] = mapped_column(Float)   # how long the inference took
     status: Mapped[str] = mapped_column(String, default="success")  # success or failed
     error_message: Mapped[str | None] = mapped_column(String)  # only set when the inference failed
+    # the transforms applied to the input before inference, in order, as a list of {name, parameters}
+    preprocessing: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     signature: Mapped[str | None] = mapped_column(String)                          # added by the backend before saving
 
     data_controller_id: Mapped[str] = mapped_column(String)
