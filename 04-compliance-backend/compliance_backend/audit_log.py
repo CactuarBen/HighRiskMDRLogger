@@ -25,6 +25,8 @@ class AuditLog(Base):
     confidence: Mapped[float | None] = mapped_column(Float)  # optional, some models give no score
 
     execution_time_ms: Mapped[float] = mapped_column(Float)   # how long the inference took
+    status: Mapped[str] = mapped_column(String, default="success")  # success or failed
+    error_message: Mapped[str | None] = mapped_column(String)  # only set when the inference failed
     signature: Mapped[str | None] = mapped_column(String)                          # added by the backend before saving
 
     data_controller_id: Mapped[str] = mapped_column(String)

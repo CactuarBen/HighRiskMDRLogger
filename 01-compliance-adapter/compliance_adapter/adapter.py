@@ -11,6 +11,9 @@ from compliance_logging_sdk.model.system_metadata import SystemMetadata
 
 logger = logging.getLogger(__name__)
 
+# the message of an exception can be long, only the start of it goes into the audit event
+MAX_ERROR_LENGTH = 500
+
 # bridge between the AI application and the compliance SDK
 class ComplianceAdapter:
 
@@ -41,8 +44,12 @@ class ComplianceAdapter:
             confidence=confidence,
             execution_time_ms=elapsed_ms,
         )
+        return self.log(self.input_hash, result)
+
+    # writes the event of one inference (a successful or a failed one) and forgets the state of start()
+    def log(self, input_hash: str, result: InferenceResult) -> str:
         session = ClinicalSession(
-            input_data_hash=self.input_hash,
+            input_data_hash=input_hash,
             inference_result=result,
         )
         system = SystemMetadata(
@@ -60,8 +67,18 @@ class ComplianceAdapter:
         self.input_hash = None
         return event.event_id
 
-    # writes the failure to Python's log, no audit event is produced yet
-    def error(self, exception: BaseException) -> None:
+    # a failed inference is an event too: it keeps the input fingerprint and the time it took, it has no prediction.
+    # returns the id of that event, or None if start() was not called (then there is no input to log)
+    def error(self, exception: BaseException) -> str | None:
         logger.error("Inference failed: %s", exception)
-        self.start_time = None
-        self.input_hash = None
+        if self.start_time is None or self.input_hash is None:
+            return None
+        elapsed_ms = (time.perf_counter() - self.start_time) * 1000
+        message = f"{type(exception).__name__}: {exception}"
+        return self.log(self.input_hash, InferenceResult(
+            prediction={},
+            confidence=None,
+            execution_time_ms=elapsed_ms,
+            status="failed",
+            error_message=message[:MAX_ERROR_LENGTH],
+        ))

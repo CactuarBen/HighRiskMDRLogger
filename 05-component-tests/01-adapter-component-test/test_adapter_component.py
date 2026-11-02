@@ -101,16 +101,82 @@ def test_finish_before_start_is_refused_and_writes_nothing(tmp_path: Path) -> No
     assert read_events(queue_dir) == []
 
 
-def test_error_writes_no_event_but_logs_the_failure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_error_writes_a_failed_event_and_logs_the_failure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     queue_dir = tmp_path / "queue"
     adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
 
     with caplog.at_level(logging.ERROR):
-        adapter.error(ValueError("model crashed"))
+        event_id = adapter.error(ValueError("model crashed"))
+
+    events = read_events(queue_dir)
+    assert len(events) == 1
+    assert events[0]["event_id"] == event_id
+    result = events[0]["clinical_session"]["inference_result"]
+    assert result["status"] == "failed"
+    assert result["error_message"] == "ValueError: model crashed"
+    assert result["prediction"] == {}
+    assert result["confidence"] is None
+    assert result["execution_time_ms"] >= 0
+    assert "model crashed" in caplog.text
+
+
+# the failed event still says which input it was, as a fingerprint
+def test_a_failed_event_keeps_the_input_fingerprint(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    adapter.start(b"scan")
+    adapter.error(ValueError("model crashed"))
+
+    event = read_events(queue_dir)[0]
+    expected = "sha256-" + hashlib.sha256(b"scan").hexdigest()
+    assert event["clinical_session"]["input_data_hash"] == expected
+
+
+def test_a_successful_event_has_the_status_success(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    adapter.start(b"scan")
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    result = read_events(queue_dir)[0]["clinical_session"]["inference_result"]
+    assert result["status"] == "success"
+    assert result["error_message"] is None
+
+
+# without start() there is no input to log, so there is no event, only the line in Python's log
+def test_error_before_start_writes_no_event(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+
+    with caplog.at_level(logging.ERROR):
+        assert adapter.error(ValueError("model crashed")) is None
 
     assert read_events(queue_dir) == []
     assert "model crashed" in caplog.text
+
+
+def test_a_very_long_error_message_is_cut(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    adapter.start(b"scan")
+    adapter.error(ValueError("x" * 5000))
+
+    message = read_events(queue_dir)[0]["clinical_session"]["inference_result"]["error_message"]
+    assert len(message) == 500
+
+
+# the adapter can be used again after a failure
+def test_the_adapter_works_again_after_a_failure(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
+    adapter.start(b"bad")
+    adapter.error(ValueError("model crashed"))
+    adapter.start(b"good")
+    adapter.finish({"label": "healthy"}, 0.9)
+
+    statuses = [e["clinical_session"]["inference_result"]["status"] for e in read_events(queue_dir)]
+    assert statuses == ["failed", "success"]
 
 
 # link between a patient and an event

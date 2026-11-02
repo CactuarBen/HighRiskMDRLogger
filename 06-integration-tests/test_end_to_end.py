@@ -61,7 +61,7 @@ def test_delivering_the_queue_twice_stores_each_event_once(
     assert len(client.get("/events").json()) == 3
 
 
-def test_a_failed_prediction_leaves_no_event(
+def test_a_failed_prediction_is_stored_as_a_failed_event(
     tmp_path: Path, client: TestClient, forward: Callable[[Path], list[int]]
 ) -> None:
     queue_dir = tmp_path / "queue"
@@ -78,8 +78,14 @@ def test_a_failed_prediction_leaves_no_event(
 
     codes = forward(queue_dir)
 
-    assert codes == [201, 201]
-    assert len(client.get("/events").json()) == 2
+    assert codes == [201, 201, 201]
+    events = client.get("/events").json()
+    assert sorted(e["status"] for e in events) == ["failed", "success", "success"]
+    failed = next(e for e in events if e["status"] == "failed")
+    assert failed["error_message"] == "ValueError: model crashed"
+    assert failed["prediction"] == {}
+    assert failed["confidence"] is None
+    assert client.get(f"/events/{failed['event_id']}/verify").json()["signature_valid"] is True
 
 
 # the claim of the whole project: a changed record no longer matches its signature
