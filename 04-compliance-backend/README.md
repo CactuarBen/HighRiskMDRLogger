@@ -5,7 +5,7 @@ Stored events are write-once: SQLite triggers refuse every UPDATE of `audit_logs
 
 - Functions:
 1) Receiving events from the forwarder, which sends it over POST request via HTTP
-2) Signs each received event by computing HMAC-SHA256 over the key fields (event_id, timestamp, model_name, version, input_data_hash)
+2) Signs each received event by computing HMAC-SHA256 (key from the `SIGNING_KEY` environment variable) over every stored field except the signature itself: event_id, timestamp, model_name, model_version, input_data_hash, prediction, confidence, execution_time_ms, status, error_message, preprocessing, data_controller_id and retention_expires_at (`signing.py`)
 3) Stores the signed events by persisting them as an audit_logs into SQLite (`audit.db`). PostgreSQL is not supported: the write-once triggers exist for SQLite only (`write_once.py`)
 4) Audit can read the events by accesing them as a GET /events/{id} or GET /events (a page at a time). The list takes optional filters: `model_name`, `model_version`, `from_time`, `to_time`, `min_confidence`, `max_confidence`.
    `GET /events/{id}/verify` checks the stored signature again: it signs the stored values and compares the result.
