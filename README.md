@@ -106,3 +106,35 @@ The same command also deletes the oversight records whose retention period is ov
 It is meant to be started by a timer (cron or a systemd timer) and is not an endpoint of the API on purpose, as the API has no authentication. Every run that deletes events first adds a line to the purge log (`purge_log.jsonl`, or the file in `PURGE_LOG`) with the time, the number of deleted events and the oldest and newest of them, so events are never deleted without a trace. SQLite does not shrink its file after deleting, it reuses the freed space.
 
 Note: a database created before `retention_expires_at`, `status`, `error_message` or `preprocessing` existed has to be recreated, the table is not migrated. Events stored before the signature covered every field (it covered five) no longer verify, so such a database has to be recreated as well. The `model_metadata` table is new and is created when the backend starts.
+
+# Requirement status
+
+The prototype was assessed against 25 requirements derived from the AI Act, GDPR, PLD and MDR/MDCG 2025-6. Of the first 23, 15 are fully met, 6 are partly met and 2 are not met; the last two (`MDR-01-87`, `GDPR-01-15`) were added after the remaining articles were reviewed and are not implemented. The statuses mirror Table 5 of the thesis and describe what the prototype stores and exposes, not regulatory conformity.
+
+| Requirement | Source | Status | Evidence in the prototype and gap |
+| --- | --- | --- | --- |
+| `EUAIACT-01-12-01` | AI Act Art. 12(1) | Fully met | Every inference is captured by the adapter or `@trace` and appended to the queue. |
+| `EUAIACT-01-12-02` | AI Act Art. 12(2) | Fully met | Each event links the hashed input, model name and version, output and execution time. |
+| `EUAIACT-01-13-03` | AI Act Art. 13(3)(b) | Fully met | Model metadata routes under `/metadata/model`. |
+| `EUAIACT-02-13-03` | AI Act Art. 13(3)(c) | Fully met | Version history through `GET /metadata/model/{model_name}/changelog`. |
+| `EUAIACT-01-14-04` | AI Act Art. 14(4) | Partly met | Override, justification and verifier are recorded (`POST /oversight/override`); the verifier identity is self-asserted because there is no authentication. |
+| `EUAIACT-01-21` | AI Act Art. 21 | Partly met | Filtered, paged listing (`GET /events`) and per-event verification exist; there is no bulk export of events with verification results. |
+| `EUAIACT-01-19-01_26-06` | AI Act Art. 19(1) / 26(6) | Fully met | `retention_expires_at` is stored per event; start-up refuses a `RETENTION_DAYS` below 180. |
+| `EUAIACT-01-72` | AI Act Art. 72 | Fully met | Events can be filtered by model, clinician and time range. |
+| `EUAIACT-01-73` | AI Act Art. 73 | Not met | No detection or escalation of serious incidents. |
+| `EUAIACT-01-IV` | AI Act Annex IV(2)(d), extended | Fully met | Preprocessing steps are recorded with every event. |
+| `EUAIACT-01-86` | AI Act Art. 86 (Annex III route only) | Fully met | The underlying record is retrievable with `GET /events/{event_id}`. |
+| `EUAIACT-02-14-04` | AI Act Art. 14(4)(e) | Not met | Passive-observer design: no way to intervene in or interrupt an inference. |
+| `GDPR-01-05` | GDPR Art. 5(1)(c) | Fully met | SHA-256 hash of the input computed in the SDK; no raw patient data in the audit trail. |
+| `GDPR-02-05` | GDPR Art. 5(2) | Fully met | `data_controller_id` is required on every event. |
+| `GDPR-01-22` | GDPR Art. 22 | Partly met | The verifier is recorded when an override is filed, but is self-asserted, and no record has to be filed when nothing was overridden. |
+| `GDPR-01-25` | GDPR Art. 25 | Fully met | The input is hashed in the SDK before transmission; the prediction is stored as sent unless `prediction_keys` is set. |
+| `GDPR-01-30` | GDPR Art. 30 | Partly met | Records are stored and producible; the register of processing activities itself is an organisational document. |
+| `GDPR-01-32` | GDPR Art. 32 | Fully met | HMAC-SHA256 signature over every stored field and write-once storage; there is no encryption in transit or at rest. |
+| `PLD-01-10` | PLD Art. 10 | Fully met | Events are retrievable by event id, with signature and model version. |
+| `PLD-01-13` | PLD Arts. 9-10, Recital 46 | Partly met | Signing and re-verification (`GET /events/{event_id}/verify`) support scrutiny; there is no export bundle or trade-secret redaction. |
+| `MDR-01-09` | MDCG 2025-6 Q9 | Fully met | Confidence is stored and filterable (`min_confidence`, `max_confidence`). |
+| `MDR-01-21` | MDCG 2025-6 Q21 | Fully met | Execution time, per-model statistics and override statistics (`GET /stats`). |
+| `MDR-01-22` | MDCG 2025-6 Q22 | Partly met | Signing and write-once storage; no authentication and no TLS. |
+| `MDR-01-87` | MDR Art. 87 (added) | Not met | No incident flag and no export for incident reports. |
+| `GDPR-01-15` | GDPR Arts. 11, 15 (added, optional) | Not met | No lookup by data subject; identifiers are hashed. |
