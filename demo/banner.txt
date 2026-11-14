@@ -1,0 +1,18 @@
+ Compliance logging demo. The AI model here is SIMULATED (scripted output): it is not a medical device.
+
+ In this shell:
+   session            start a treatment session (you play the clinician: accept or override each result)
+   session --auto     the same, scripted, no questions
+   events             the events the backend stored (signed, write-once)
+   show latest        one stored event in full      verify all      check every signature
+   decisions latest   the clinician's decision      stats           performance per model version
+   model              what the manufacturer states about the model (AI Act Art. 13)
+
+ Things to try:
+   tamper             try to change a stored event: the database refuses
+   tamper-admin       change it as an administrator (drops the trigger), then:  verify latest  ->  signature invalid
+   restore            put the database back after tamper-admin
+   outage-stop        stop the backend (the forwarder keeps retrying)    outage-start   start it again
+   session --crash-after 2     the application dies after 2 scans (power cut); the next 'session' seals its queue file
+   queue-files        the queue folder      purge-dry-run   what the retention purge would delete
+   help               show this text

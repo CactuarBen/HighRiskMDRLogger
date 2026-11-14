@@ -1,0 +1,23 @@
+# shell of the operator pane: short commands for the demo (sourced by bash --rcfile)
+cd "$DEMO_STATE" || exit 1
+PY=python
+TOOLS="$DEMO_DIR/audit_tools.py"
+
+session()        { "$PY" "$DEMO_DIR/treatment_session.py" "$@"; }
+events()         { "$PY" "$TOOLS" events "$@"; }
+show()           { "$PY" "$TOOLS" show "$@"; }
+verify()         { "$PY" "$TOOLS" verify "$@"; }
+decisions()      { "$PY" "$TOOLS" decisions "$@"; }
+stats()          { "$PY" "$TOOLS" stats "$@"; }
+model()          { "$PY" "$TOOLS" model "$@"; }
+tamper()         { "$PY" "$TOOLS" tamper "$@"; }
+tamper-admin()   { "$PY" "$TOOLS" tamper-admin "$@"; }
+restore()        { "$PY" "$TOOLS" restore "$@"; }
+purge-dry-run()  { "$PY" "$TOOLS" purge-dry-run "$@"; }
+queue-files()    { ls -l --time-style=+%H:%M:%S "$DEMO_STATE/queue"; }
+outage-stop()    { "$DEMO_DIR/demo.sh" outage-stop; }
+outage-start()   { "$DEMO_DIR/demo.sh" outage-start; }
+help()           { cat "$DEMO_DIR/banner.txt"; }
+
+PS1='\[\e[1;32m\]demo\[\e[0m\]$ '
+help

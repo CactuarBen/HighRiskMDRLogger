@@ -5,3 +5,6 @@ __pycache__/
 .vscode/
 queue/
 *.db
+# demo
+demo/state/
+demo/.venv/
