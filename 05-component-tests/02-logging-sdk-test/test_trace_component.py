@@ -139,17 +139,3 @@ def test_the_preprocessing_steps_are_recorded_with_every_call(tmp_path: Path) ->
 def test_a_step_without_a_name_is_refused_when_the_decorator_is_created(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         trace(ComplianceLogger(tmp_path / "queue"), "m", "1", "hospital", preprocessing=[{"parameters": {}}])
-
-
-# the application still gets the whole prediction, only the audit event is minimised
-def test_only_the_allowed_prediction_keys_are_stored_but_the_caller_gets_all(tmp_path: Path) -> None:
-    @trace(ComplianceLogger(tmp_path / "queue"), "demo-model", "1.0", "demo-hospital", prediction_keys=["label"])
-    def predict(image: bytes) -> tuple[dict[str, Any], float]:  # pylint: disable=unused-argument
-        return {"label": "tumor", "patient_name": "Jane Doe"}, 0.9
-
-    prediction, _ = predict(b"scan")
-
-    assert prediction == {"label": "tumor", "patient_name": "Jane Doe"}
-    line = next((tmp_path / "queue").glob("*.jsonl*")).read_text(encoding="utf-8")
-    assert json.loads(line)["clinical_session"]["inference_result"]["prediction"] == {"label": "tumor"}
-    assert "Jane Doe" not in line

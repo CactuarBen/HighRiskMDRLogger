@@ -63,9 +63,9 @@ Type the commands in the OPERATOR pane. `help` shows the list at any time.
    *What it proves:* the event has a hash of the input, the model name and version, the confidence, the time the model
    took, the preprocessing steps, who is responsible for the data (`data_controller_id`) and a signature. The scan itself
    is not stored (AI Act Art. 12, GDPR Art. 5(1)(c)).
-3. **Data minimisation.** Compare the model output printed in the OPERATOR pane (it contains a patient note with a name)
-   with the CAPTURE pane (only the label). *What it proves:* the adapter keeps only the keys it is told to keep
-   (GDPR Art. 25(2)). The failed scan is recorded as an event too (AI Act Art. 12(1)).
+3. **Pseudonymisation of the input.** The scan in the OPERATOR pane never appears in the CAPTURE pane, only its SHA-256
+   hash. *What it proves:* the input is pseudonymised before it leaves the application (GDPR Art. 25(1)); the
+   prediction is stored as the model returned it. The failed scan is recorded as an event too (AI Act Art. 12(1)).
 4. **The clinician's decisions.** `decisions latest`, and `stats`. *What it proves:* an accept or override with its
    justification is signed and stored in a table of its own (AI Act Art. 14(4), GDPR Art. 22), and the override rate
    per model version can be reconstructed (MDCG 2025-6 Q21). `model` shows what the manufacturer states about the

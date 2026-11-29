@@ -1,28 +1,25 @@
 import logging
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from compliance_logging_sdk.core import ComplianceLogger
 from compliance_logging_sdk.model.inference_result import InferenceResult
 from compliance_logging_sdk.model.preprocessing_step import PreprocessingStep
-from compliance_logging_sdk.tracing import as_steps, build_event, failed_result, fingerprint, minimise
+from compliance_logging_sdk.tracing import as_steps, build_event, failed_result, fingerprint
 
 logger = logging.getLogger(__name__)
 
 # bridge between the AI application and the compliance SDK
 class ComplianceAdapter:
 
-    # creates a ComplianceLogger for the queue folder and remembers model metadata and who the data controller is.
-    # prediction_keys (optional) limits which keys of the prediction are stored: the rest never reaches the queue
-    # (GDPR Article 25(2), data minimisation). without it the whole prediction is stored
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # creates a ComplianceLogger for the queue folder and remembers model metadata and who the data controller is
+    def __init__(
         self,
         queue_dir: str,
         model_name: str,
         model_version: str,
         data_controller_id: str,
-        prediction_keys: Collection[str] | None = None,
     ) -> None:
         if not data_controller_id.strip():
             raise ValueError("data_controller_id must name who is responsible for the data, it can not be empty")
@@ -30,7 +27,6 @@ class ComplianceAdapter:
         self.model_name = model_name
         self.model_version = model_version
         self.data_controller_id = data_controller_id
-        self.prediction_keys = prediction_keys
         self.start_time: float | None = None
         self.input_hash: str | None = None
         self.preprocessing: list[PreprocessingStep] = []
@@ -51,7 +47,7 @@ class ComplianceAdapter:
         elapsed_ms = (time.perf_counter() - self.start_time) * 1000
 
         result = InferenceResult(
-            prediction=minimise(prediction, self.prediction_keys),
+            prediction=prediction,
             confidence=confidence,
             execution_time_ms=elapsed_ms,
         )

@@ -2,7 +2,7 @@
 """Follows the queue folder of the SDK and prints every event as soon as it is written (the capture, live).
 
 Only what is in the queue is shown, so this is exactly what leaves the application: the hash of the input, the
-minimised prediction and the preprocessing, never the raw input.
+prediction and the preprocessing, never the raw input.
 """
 import json
 import os

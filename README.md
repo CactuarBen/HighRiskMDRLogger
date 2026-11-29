@@ -10,7 +10,7 @@ It is created with `ComplianceAdapter(queue_dir, model_name, model_version, data
 
 `adapter.start(input_bytes, preprocessing=[{"name": "Resize", "parameters": {...}}, ...])` records the transforms that were applied to the input before the model saw it (AI Act Annex IV point 2(d)), in the order they ran in. The same list can be given to `@trace(..., preprocessing=[...])`. The steps are stored with the event (`preprocessing`, an empty list if none were given).
 
-`ComplianceAdapter(..., prediction_keys={"label"})` (and `@trace(..., prediction_keys=[...])`) limits which top-level keys of the prediction are stored, so that nothing else (for example free text that names a patient) ever reaches the queue and the backend (GDPR Article 25(2), data minimisation of the output). It is off by default: without it the whole prediction is stored. The application still gets the whole prediction, only the audit event is reduced.
+The prediction is stored as the model returned it; only the input is pseudonymised (SHA-256 hash, see the SDK). An application whose prediction can contain free text that names a patient must remove that text itself before it returns the prediction.
 
 A failed inference is an event too (AI Act Article 12(1)): `adapter.error(exception)` writes an event with `status: failed`, the fingerprint of the input, the time it took and an `error_message` (`ExceptionType: message`, cut after 500 characters). It has no prediction and no confidence. It returns the id of that event, or `None` if `start()` was not called, because then there is no input to log. A successful event has `status: success`.
 
@@ -109,7 +109,7 @@ Note: a database created before `retention_expires_at`, `status`, `error_message
 
 # Requirement status
 
-The prototype was assessed against 25 requirements derived from the AI Act, GDPR, PLD and MDR/MDCG 2025-6. Of the first 23, 15 are fully met, 6 are partly met and 2 are not met; the last two (`MDR-01-87`, `GDPR-01-15`) were added after the remaining articles were reviewed and are not implemented. The statuses mirror Table 5 of the thesis and describe what the prototype stores and exposes, not regulatory conformity.
+The prototype was assessed against 25 requirements derived from the AI Act, GDPR, PLD and MDR/MDCG 2025-6. Of the first 23, 14 are fully met, 7 are partly met and 2 are not met; the last two (`MDR-01-87`, `GDPR-01-15`) were added after the remaining articles were reviewed and are not implemented. The statuses mirror Table 5 of the thesis and describe what the prototype stores and exposes, not regulatory conformity.
 
 | Requirement | Source | Status | Evidence in the prototype and gap |
 | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ The prototype was assessed against 25 requirements derived from the AI Act, GDPR
 | `GDPR-01-05` | GDPR Art. 5(1)(c) | Fully met | SHA-256 hash of the input computed in the SDK; no raw patient data in the audit trail. |
 | `GDPR-02-05` | GDPR Art. 5(2) | Fully met | `data_controller_id` is required on every event. |
 | `GDPR-01-22` | GDPR Art. 22 | Partly met | The verifier is recorded when an override is filed, but is self-asserted, and no record has to be filed when nothing was overridden. |
-| `GDPR-01-25` | GDPR Art. 25 | Fully met | The input is hashed in the SDK before transmission; the prediction is stored as sent unless `prediction_keys` is set. |
+| `GDPR-01-25` | GDPR Art. 25 | Partly met | The input is hashed (SHA-256) in the SDK before transmission; the prediction is stored as sent and is not minimised. |
 | `GDPR-01-30` | GDPR Art. 30 | Partly met | Records are stored and producible; the register of processing activities itself is an organisational document. |
 | `GDPR-01-32` | GDPR Art. 32 | Fully met | HMAC-SHA256 signature over every stored field and write-once storage; there is no encryption in transit or at rest. |
 | `PLD-01-10` | PLD Art. 10 | Fully met | Events are retrievable by event id, with signature and model version. |

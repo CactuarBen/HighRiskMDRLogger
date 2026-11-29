@@ -60,11 +60,7 @@ def simulated_model(rng: random.Random, scan: int, fail: bool) -> tuple[dict, fl
     time.sleep(1.0)     # the model "thinks"
     if fail:
         raise RuntimeError("simulated model failure: out of memory on the accelerator")
-    prediction = {
-        "label": LABELS[(scan - 1) % len(LABELS)],
-        # free text that names a patient: the adapter is told to keep only the label, so this never reaches the queue
-        "patient_note": "Jane Example, born 1971, asks to see her results",
-    }
+    prediction = {"label": LABELS[(scan - 1) % len(LABELS)]}
     return prediction, round(rng.uniform(0.6, 0.99), 2)
 
 
@@ -112,7 +108,7 @@ def main() -> None:
 
     rng = random.Random(args.seed)
     say("== Treatment session (SIMULATED MODEL: scripted output, not a medical device) ==", BOLD)
-    adapter = ComplianceAdapter(args.queue_dir, MODEL_NAME, MODEL_VERSION, args.controller, prediction_keys={"label"})
+    adapter = ComplianceAdapter(args.queue_dir, MODEL_NAME, MODEL_VERSION, args.controller)
     with httpx.Client(timeout=5.0) as client:
         register_model(client)
         for scan in range(1, args.scans + 1):
@@ -129,7 +125,7 @@ def main() -> None:
             event_id = adapter.finish(prediction, confidence)
             say(f"model output   : {prediction}  confidence {confidence}")
             say(f"captured event : {event_id}", GREEN)
-            say("stored in the queue: only the label (the free text with the patient's name is dropped) and a hash of the scan", DIM)
+            say("stored in the queue: the prediction and a hash of the scan (the scan itself is never stored)", DIM)
 
             if args.crash_after and scan >= args.crash_after:
                 say("\nPOWER CUT (kill -9): the queue file is not closed", RED)
