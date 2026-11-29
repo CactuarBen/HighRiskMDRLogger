@@ -1,11 +1,12 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from .audit_log import AuditLog
 from .database import Base, engine, get_db
+from .fhir_audit_event import get_event_format, to_audit_event, to_bundle
 from .model_metadata import router as model_metadata_router
 from .oversight import OversightRecord
 from .oversight import router as oversight_router
@@ -23,6 +24,9 @@ retention_days()
 
 # the backend does not start without a signing key, otherwise it would store events it can not sign
 get_signing_key()
+
+# the backend does not start with an unknown EVENT_FORMAT either ("compliance" or "fhir")
+get_event_format()
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
@@ -68,13 +72,18 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
     db.refresh(audit_log)
     return audit_log
 
-# incoming GET request that requests to present a specific event by ID
-@app.get("/events/{event_id}", response_model=EventResponse)
-def get_event(event_id: str, db: DbSession) -> AuditLog:
+# incoming GET request that requests to present a specific event by ID. the answer is the stored event, or the same
+# event as a FHIR AuditEvent when EVENT_FORMAT is "fhir" (the stored event and its signature do not change)
+@app.get("/events/{event_id}", response_model=None)
+def get_event(event_id: str, db: DbSession) -> EventResponse | dict[str, Any]:
     audit_log = db.get(AuditLog, event_id)
     if audit_log is None:
         raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
-    return audit_log
+    if get_event_format() == "fhir":
+        decisions = db.query(OversightRecord).filter(OversightRecord.event_id == event_id).order_by(
+            OversightRecord.verified_at, OversightRecord.record_id).all()
+        return to_audit_event(audit_log, decisions)
+    return EventResponse.model_validate(audit_log)
 
 # incoming GET request that checks the signature of a stored event, by signing its stored values again
 # (for the auditor, who has to be able to show that a stored event was not changed afterwards)
@@ -87,7 +96,7 @@ def verify_event(event_id: str, db: DbSession) -> VerifyResponse:
 
 
 # incoming GET request that requests to show the persisted events, newest first, one page at a time
-@app.get("/events", response_model=list[EventResponse])
+@app.get("/events", response_model=None)
 def list_events(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -99,7 +108,7 @@ def list_events(  # pylint: disable=too-many-arguments,too-many-positional-argum
     min_confidence: float | None = None,
     max_confidence: float | None = None,
     human_verifier_id: str | None = None,
-) -> list[AuditLog]:
+) -> list[EventResponse] | dict[str, Any]:
     if from_time is not None and to_time is not None and to_database_time(from_time) >= to_database_time(to_time):
         raise HTTPException(status_code=422, detail="from_time has to be earlier than to_time")
     if min_confidence is not None and max_confidence is not None and min_confidence > max_confidence:
@@ -125,4 +134,13 @@ def list_events(  # pylint: disable=too-many-arguments,too-many-positional-argum
         query = query.filter(AuditLog.event_id.in_(decided))
 
     query = query.order_by(AuditLog.timestamp.desc(), AuditLog.event_id)
-    return query.offset(offset).limit(limit).all()
+    events = query.offset(offset).limit(limit).all()
+    if get_event_format() == "fhir":
+        # the decisions of all the events on this page in one query, grouped by event
+        decisions_by_event: dict[str, list[OversightRecord]] = {}
+        decisions = db.query(OversightRecord).filter(OversightRecord.event_id.in_([e.event_id for e in events])).order_by(
+            OversightRecord.verified_at, OversightRecord.record_id).all()
+        for decision in decisions:
+            decisions_by_event.setdefault(decision.event_id, []).append(decision)
+        return to_bundle(events, decisions_by_event)
+    return [EventResponse.model_validate(event) for event in events]

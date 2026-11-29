@@ -93,6 +93,13 @@ SIGNING_KEY=<your secret> uvicorn compliance_backend.main:app --port 8000
 ```
 `SIGNING_KEY` is required: there is no default key, because a default that is readable in the source code would make every signature forgeable. Without it (or with a blank value) the backend refuses to start, before it touches the database.
 
+### Choosing the format of the answer
+`EVENT_FORMAT` (optional) decides what `GET /events` and `GET /events/{event_id}` return: `compliance` (default) is the stored event as it is (the ComplianceObject fields), `fhir` is the same stored event as an HL7 FHIR R5 `AuditEvent` (a list is a `Bundle` of type `searchset`). Any other value stops the backend at start-up.
+```
+EVENT_FORMAT=fhir SIGNING_KEY=<your secret> uvicorn compliance_backend.main:app --port 8000
+```
+Only the answer changes. What is stored, the signature and `/verify` are the same in both formats, because the FHIR event is made from the stored row when it is asked for (the clinician decisions of the event become additional `agent` entries). The fields FHIR has no element for (model name and version, confidence, execution time, preprocessing, retention date, signature, override flag and justification) are carried as `entity.detail` or as extensions under `urn:compliance-logging:extension:`. A developer who prefers FHIR can extend `fhir_audit_event.py`, a developer who prefers the ComplianceObject changes nothing. The result is FHIR-shaped (the elements R5 requires are present) but it was not checked with the official FHIR validator, the signature is not a separate `Provenance` resource, and the codes `ai-inference` and the extension urls are this project's own.
+
 ### Checking a signature
 `GET /events/{event_id}/verify` signs every stored field of the event again (see step 3 above) with the key in `SIGNING_KEY` and compares the result with the stored signature. An event with a changed value in any field, with no signature, or with a signature made with another key answers `signature_valid: false`.
 
