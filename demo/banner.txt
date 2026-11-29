@@ -16,3 +16,5 @@
    session --crash-after 2     the application dies after 2 scans (power cut); the next 'session' seals its queue file
    queue-files        the queue folder      purge-dry-run   what the retention purge would delete
    help               show this text
+
+ Keys: Ctrl-b o = next pane, q = leave scroll mode (if typing does nothing), Ctrl-b d = detach

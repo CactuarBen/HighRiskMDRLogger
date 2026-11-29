@@ -4,7 +4,8 @@ DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export DEMO_DIR
 export DEMO_STATE="${DEMO_STATE:-$DEMO_DIR/state}"
 export DEMO_VENV="${DEMO_VENV:-$DEMO_DIR/.venv}"
-export DEMO_URL="${DEMO_URL:-http://127.0.0.1:8000}"
+export DEMO_PORT="${DEMO_PORT:-8000}"
+export DEMO_URL="${DEMO_URL:-http://127.0.0.1:$DEMO_PORT}"
 mkdir -p "$DEMO_STATE"
 if [ ! -f "$DEMO_STATE/signing.key" ]; then
     (umask 077; python3 -c "import secrets; print(secrets.token_hex(32))" > "$DEMO_STATE/signing.key")

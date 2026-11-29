@@ -8,12 +8,14 @@ source "$DEMO_DIR/env.sh"
 SESSION="${DEMO_SESSION:-compliance-demo}"
 PANES="$DEMO_STATE/.panes"
 
-BACKEND_CMD='SIGNING_KEY=$(cat signing.key) uvicorn compliance_backend.main:app --host 127.0.0.1 --port 8000'
+BACKEND_CMD='SIGNING_KEY=$(cat signing.key) uvicorn compliance_backend.main:app --host 127.0.0.1 --port $DEMO_PORT'
 FORWARDER_CMD='python -m compliance_forwarder.main --queue-dir queue --backend-url "$DEMO_URL" --state-dir forwarder_state'
 WATCH_CMD='python "$DEMO_DIR/watch_queue.py" queue'
 
+# a pane gets the environment of the tmux SERVER, not of this shell, when a tmux server is already running: so the
+# settings are passed in the command itself
 pane_run() {   # pane_run <pane id> <command>: type the command into the pane
-    tmux send-keys -t "$1" "source '$DEMO_DIR/env.sh'; $2" C-m
+    tmux send-keys -t "$1" "export DEMO_STATE='$DEMO_STATE' DEMO_VENV='$DEMO_VENV' DEMO_PORT='$DEMO_PORT' DEMO_URL='$DEMO_URL'; source '$DEMO_DIR/env.sh'; $2" C-m
 }
 
 need() {
@@ -32,16 +34,21 @@ cmd_start() {
     tmux new-session -d -s "$SESSION" -n demo -c "$DEMO_STATE" -x 220 -y 55
     tmux set-option -t "$SESSION" pane-border-status top
     tmux set-option -t "$SESSION" pane-border-format ' #{pane_title} '
-    tmux set-option -t "$SESSION" mouse on
+    # the mouse is off by default: with it on, a stray scroll or click puts a pane into scroll mode and typing stops
+    # (press q to leave it). DEMO_MOUSE=on turns it on
+    tmux set-option -t "$SESSION" mouse "${DEMO_MOUSE:-off}"
+    tmux set-option -t "$SESSION" status-left-length 120
+    tmux set-option -t "$SESSION" status-left ' Ctrl-b o: next pane | q: leave scroll mode | Ctrl-b d: detach (the demo keeps running) '
+    tmux set-option -t "$SESSION" status-right ''
 
     # left column: backend, forwarder, live queue. right: the operator shell
     local p_backend p_forwarder p_queue p_operator
     p_backend=$(tmux display-message -p -t "$SESSION:0" '#{pane_id}')
     p_operator=$(tmux split-window -h -l 55% -P -F '#{pane_id}' -t "$p_backend" -c "$DEMO_STATE")
-    p_forwarder=$(tmux split-window -v -P -F '#{pane_id}' -t "$p_backend" -c "$DEMO_STATE")
-    p_queue=$(tmux split-window -v -P -F '#{pane_id}' -t "$p_forwarder" -c "$DEMO_STATE")
+    p_forwarder=$(tmux split-window -v -l 75% -P -F '#{pane_id}' -t "$p_backend" -c "$DEMO_STATE")
+    p_queue=$(tmux split-window -v -l 55% -P -F '#{pane_id}' -t "$p_forwarder" -c "$DEMO_STATE")
 
-    tmux select-pane -t "$p_backend" -T "BACKEND: signs, stores, answers the auditor (127.0.0.1:8000)"
+    tmux select-pane -t "$p_backend" -T "BACKEND: signs, stores, answers the auditor (127.0.0.1:$DEMO_PORT)"
     tmux select-pane -t "$p_forwarder" -T "FORWARDER: delivers the queue to the backend"
     tmux select-pane -t "$p_queue" -T "CAPTURE: events as the SDK writes them to the queue"
     tmux select-pane -t "$p_operator" -T "OPERATOR: you are the clinician and the auditor"

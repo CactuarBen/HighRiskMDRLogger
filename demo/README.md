@@ -109,7 +109,8 @@ Type the commands in the OPERATOR pane. `help` shows the list at any time.
 | --- | --- |
 | `tmux is missing` | `sudo apt install tmux` |
 | `Python 3.11 or newer is needed` | install a newer Python (see Setup) |
-| the BACKEND pane shows `address already in use` | another backend uses port 8000: `./demo.sh stop`, then start again |
+| typing does nothing | the pane is in scroll mode (a scroll or click did it): press `q`. Check that the OPERATOR pane is the active one: `Ctrl-b o` moves to the next pane |
+| the BACKEND pane shows `address already in use` | another backend uses port 8000: `./demo.sh stop`, then start again, or use another port: `DEMO_PORT=8011 ./demo.sh start` |
 | `the backend does not answer` | `outage-start`, or `./demo.sh status` |
 | strange state after experiments | `./demo.sh reset`, then `./demo.sh start` |
 
@@ -123,4 +124,4 @@ Type the commands in the OPERATOR pane. `help` shows the list at any time.
 | `watch_queue.py` | the CAPTURE pane: follows the queue folder |
 | `audit_tools.py` | the auditor's commands and the tamper steps |
 | `operator.rc`, `banner.txt` | the shell of the OPERATOR pane |
-| `env.sh` | folders, address and signing key; `DEMO_STATE`, `DEMO_VENV`, `DEMO_URL`, `DEMO_SESSION` can be overridden |
+| `env.sh` | folders, address and signing key; `DEMO_STATE`, `DEMO_VENV`, `DEMO_PORT`, `DEMO_URL`, `DEMO_SESSION` and `DEMO_MOUSE` (default `off`) can be overridden |
