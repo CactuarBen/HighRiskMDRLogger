@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .clinical_session_in import ClinicalSessionIn
 from .system_metadata_in import SystemMetadataIn
@@ -13,3 +13,4 @@ class EventRequest(BaseModel):
     timestamp: datetime                     # when the SDK logged the event, in UTC
     system: SystemMetadataIn
     clinical_session: ClinicalSessionIn
+    data_controller_id: str = Field(min_length=1, pattern=r"\S")

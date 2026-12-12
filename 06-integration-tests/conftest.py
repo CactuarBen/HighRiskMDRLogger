@@ -3,7 +3,6 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,8 +21,10 @@ if TYPE_CHECKING:
 @pytest.fixture
 def session_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator["sessionmaker[Session]"]:
     monkeypatch.chdir(tmp_path)
-    # importing audit_log registers the table on Base, nothing in this file uses the name
+    # importing audit_log, model_metadata and oversight registers the tables on Base, nothing in this file uses the names
     from compliance_backend import audit_log  # noqa: F401  # pylint: disable=unused-import
+    from compliance_backend import model_metadata  # noqa: F401  # pylint: disable=unused-import
+    from compliance_backend import oversight  # noqa: F401  # pylint: disable=unused-import
     from compliance_backend.database import Base
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -89,8 +90,8 @@ def live_backend(session_factory: "sessionmaker[Session]", monkeypatch: pytest.M
 def make_forwarder(tmp_path: Path) -> Iterator[Callable[[Path, str], Forwarder]]:
     created: list[Forwarder] = []
 
-    def make(queue_file: Path, backend_url: str) -> Forwarder:
-        forwarder = Forwarder(str(queue_file), backend_url, str(tmp_path / "forwarder_state"))
+    def make(queue_dir: Path, backend_url: str) -> Forwarder:
+        forwarder = Forwarder(str(queue_dir), backend_url, str(tmp_path / "forwarder_state"))
         created.append(forwarder)
         return forwarder
 
@@ -101,20 +102,19 @@ def make_forwarder(tmp_path: Path) -> Iterator[Callable[[Path, str], Forwarder]]
 
 @pytest.fixture
 def forward(client: TestClient) -> Callable[[Path], list[int]]:
-    def forward_queue(queue_file: Path) -> list[int]:
-        return [
-            client.post("/events", json=json.loads(line)).status_code
-            for line in queue_file.read_text().splitlines()
-        ]
+    def forward_queue(queue_dir: Path) -> list[int]:
+        lines: list[str] = []
+        for segment in sorted(queue_dir.glob("*.jsonl*")):
+            lines += segment.read_text(encoding="utf-8").splitlines()
+        return [client.post("/events", json=json.loads(line)).status_code for line in lines]
 
     return forward_queue
 
 @pytest.fixture
 def recompute_signature() -> Callable[["AuditLog"], str]:
     def recompute(row: "AuditLog") -> str:
-        from compliance_backend.signing import sign
+        from compliance_backend.signing import sign_event
 
-        timestamp = row.timestamp.replace(tzinfo=timezone.utc)
-        return sign(row.event_id, timestamp, row.model_name, row.model_version, row.input_data_hash)
+        return sign_event(row)
 
     return recompute
