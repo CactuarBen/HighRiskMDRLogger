@@ -14,3 +14,5 @@ class EventRequest(BaseModel):
     system: SystemMetadataIn
     clinical_session: ClinicalSessionIn
     data_controller_id: str = Field(min_length=1, pattern=r"\S")
+    # retention: when sent by SDK, overrides the backend's RETENTION_DAYS setting
+    retention_period_days: int | None = Field(default=None, ge=180)

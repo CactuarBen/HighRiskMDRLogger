@@ -23,3 +23,15 @@ class EventResponse(BaseModel):
     signature: str | None
     data_controller_id: str
     retention_expires_at: datetime
+
+    # Art. 15 metrics
+    accuracy_benchmark: float | None
+    robustness_score: float | None
+    cybersecurity_level: str | None
+    risk_classification: str
+
+    # human oversight fields
+    human_verifier_id: str | None
+    verification_timestamp: datetime | None
+    override_flag: bool | None
+    override_justification: str | None

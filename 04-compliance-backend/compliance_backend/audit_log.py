@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, String, Table, event
+from sqlalchemy import JSON, Boolean, DateTime, Float, String, Table, event
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +35,18 @@ class AuditLog(Base):
 
     # set by the backend when it stores the event: the purge may delete the event after this moment (UTC)
     retention_expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+    # Art. 15 metrics (accuracy, robustness, cybersecurity)
+    accuracy_benchmark: Mapped[float | None] = mapped_column(Float)
+    robustness_score: Mapped[float | None] = mapped_column(Float)
+    cybersecurity_level: Mapped[str | None] = mapped_column(String)
+    risk_classification: Mapped[str] = mapped_column(String, default="high-risk")
+
+    # human oversight fields (Art. 14 / GDPR Art. 22)
+    human_verifier_id: Mapped[str | None] = mapped_column(String)
+    verification_timestamp: Mapped[datetime | None] = mapped_column(DateTime)
+    override_flag: Mapped[bool | None] = mapped_column(Boolean)
+    override_justification: Mapped[str | None] = mapped_column(String)
 
 
 # every new audit_logs table gets the write-once rules (main.py adds them to a table that already exists)

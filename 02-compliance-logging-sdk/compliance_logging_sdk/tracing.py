@@ -49,20 +49,46 @@ def as_steps(steps: Sequence[PreprocessingStep | dict[str, Any]] | None) -> list
 
 
 # assembles the audit record of one inference
-def build_event(
+def build_event(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     model_name: str,
     model_version: str,
     data_controller_id: str,
     input_hash: str,
     result: InferenceResult,
     preprocessing: Sequence[PreprocessingStep] = (),
+    # Art. 15 metrics
+    accuracy_benchmark: float | None = None,
+    robustness_score: float | None = None,
+    cybersecurity_level: str | None = None,
+    risk_classification: str = "high-risk",
+    # retention
+    retention_period_days: int = 185,
+    # human oversight fields (optional, may be set async)
+    human_verifier_id: str | None = None,
+    verification_timestamp: Any = None,
+    override_flag: bool | None = None,
+    override_justification: str | None = None,
 ) -> ComplianceObject:
     return ComplianceObject(
-        system=SystemMetadata(model_name=model_name, model_version=model_version),
+        system=SystemMetadata(
+            model_name=model_name,
+            model_version=model_version,
+            accuracy_benchmark=accuracy_benchmark,
+            robustness_score=robustness_score,
+            cybersecurity_level=cybersecurity_level,
+            risk_classification=risk_classification,  # type: ignore[arg-type]
+        ),
         clinical_session=ClinicalSession(
-            input_data_hash=input_hash, inference_result=result, preprocessing=list(preprocessing)
+            input_data_hash=input_hash,
+            inference_result=result,
+            preprocessing=list(preprocessing),
+            human_verifier_id=human_verifier_id,
+            verification_timestamp=verification_timestamp,
+            override_flag=override_flag,
+            override_justification=override_justification,
         ),
         data_controller_id=data_controller_id,
+        retention_period_days=retention_period_days,
     )
 
 

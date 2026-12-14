@@ -42,6 +42,16 @@ def event_values(event: "AuditLog") -> list[Any]:
         event.preprocessing,
         event.data_controller_id,
         format_timestamp(as_aware(event.retention_expires_at)),
+        # Art. 15 metrics
+        event.accuracy_benchmark,
+        event.robustness_score,
+        event.cybersecurity_level,
+        event.risk_classification,
+        # human oversight fields
+        event.human_verifier_id,
+        format_timestamp(as_aware(event.verification_timestamp)) if event.verification_timestamp else None,
+        event.override_flag,
+        event.override_justification,
     ]
 
 

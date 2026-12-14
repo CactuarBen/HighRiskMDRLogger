@@ -34,7 +34,9 @@ def test_a_call_is_recorded_and_the_result_is_unchanged(tmp_path: Path) -> None:
     events = read_events(tmp_path / "queue")
     assert len(events) == 1
     event = events[0]
-    assert event["system"] == {"model_name": "demo-model", "model_version": "1.0"}
+    assert event["system"]["model_name"] == "demo-model"
+    assert event["system"]["model_version"] == "1.0"
+    assert event["system"]["risk_classification"] == "high-risk"
     assert event["data_controller_id"] == "demo-hospital"
     inference = event["clinical_session"]["inference_result"]
     assert inference["prediction"] == {"label": "tumor", "threshold": 0.5}

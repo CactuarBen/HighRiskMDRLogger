@@ -60,7 +60,17 @@ def create_event(event: EventRequest, db: DbSession) -> AuditLog:
                          error_message=event.clinical_session.inference_result.error_message,
                          signature=None,
                          data_controller_id=event.data_controller_id,
-                         retention_expires_at=expiry_from_now())
+                         retention_expires_at=expiry_from_now(event.retention_period_days),
+                         # Art. 15 metrics
+                         accuracy_benchmark=event.system.accuracy_benchmark,
+                         robustness_score=event.system.robustness_score,
+                         cybersecurity_level=event.system.cybersecurity_level,
+                         risk_classification=event.system.risk_classification,
+                         # human oversight fields
+                         human_verifier_id=event.clinical_session.human_verifier_id,
+                         verification_timestamp=event.clinical_session.verification_timestamp,
+                         override_flag=event.clinical_session.override_flag,
+                         override_justification=event.clinical_session.override_justification)
     # the signature covers every field above, so it is made when the row is complete
     audit_log.signature = sign_event(audit_log)
     db.add(audit_log)
