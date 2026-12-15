@@ -49,7 +49,14 @@ def test_event_contains_everything_that_was_passed_in(tmp_path: Path) -> None:
 
     event = read_events(queue_dir)[0]
     result = event["clinical_session"]["inference_result"]
-    assert event["system"] == {"model_name": "demo-model", "model_version": "2.5"}
+    assert event["system"] == {
+        "model_name": "demo-model",
+        "model_version": "2.5",
+        "accuracy_benchmark": None,
+        "robustness_score": None,
+        "cybersecurity_level": None,
+        "risk_classification": "high-risk",
+    }
     assert result["prediction"] == {"label": "tumor"}
     assert result["confidence"] == 0.83
 
