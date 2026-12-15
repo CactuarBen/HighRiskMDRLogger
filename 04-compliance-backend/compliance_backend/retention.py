@@ -20,6 +20,5 @@ def retention_days() -> int:
 def expiry_from_now(days: int | None = None) -> datetime:
     if days is None:
         days = retention_days()
-    if days < MINIMUM_RETENTION_DAYS:
-        days = MINIMUM_RETENTION_DAYS
+    days = max(days, MINIMUM_RETENTION_DAYS)
     return datetime.now(UTC) + timedelta(days=days)

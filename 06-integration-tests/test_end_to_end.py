@@ -214,7 +214,7 @@ def run_application(queue_dir: Path, scans: list[bytes]) -> list[str]:
     for scan in scans:
         adapter.start(scan)
         event_ids.append(adapter.finish({"label": "healthy"}, 0.9))
-    adapter.logger.close()  # the run ends
+    adapter.close()  # the run ends
     return event_ids
 
 
@@ -309,7 +309,7 @@ def test_a_prediction_with_numbers_lists_and_nested_values_reaches_the_backend_u
     adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
     event_id = adapter.finish(prediction, 0.93)
-    adapter.logger.close()
+    adapter.close()
 
     make_forwarder(queue_dir, live_backend).run_once()
 
@@ -329,7 +329,7 @@ def test_a_delivered_event_verifies_and_stops_verifying_once_its_row_is_changed(
     adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "demo-hospital")
     adapter.start(b"scan")
     event_id = adapter.finish({"label": "healthy"}, 0.9)
-    adapter.logger.close()
+    adapter.close()
     make_forwarder(queue_dir, live_backend).run_once()
 
     before = httpx.get(f"{live_backend}/events/{event_id}/verify").json()
@@ -359,7 +359,7 @@ def test_the_data_controller_is_present_in_every_layer_from_the_application_to_t
     adapter = ComplianceAdapter(str(queue_dir), "demo-model", "1.0", "hospital-radiology-dept")
     adapter.start(b"scan")
     event_id = adapter.finish({"label": "healthy"}, 0.9)
-    adapter.logger.close()
+    adapter.close()
     assert read_queue(queue_dir)[0]["data_controller_id"] == "hospital-radiology-dept"
 
     make_forwarder(queue_dir, live_backend).run_once()
